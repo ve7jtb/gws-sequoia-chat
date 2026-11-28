@@ -1,8 +1,11 @@
+import {createLocalFileEditors,isTextFile} from './editor-window.js';
+
 export function initializeLocalFiles({window,document}){
  const $=id=>document.getElementById('local-files-'+id);
  const panel=$('tab'),picker=$('upload'),list=$('list'),status=$('status');
  let running=null;
  const downloads=new Map();
+ const editors=createLocalFileEditors({window,report:message=>{status.textContent=message;},onSaved:()=>run(refresh)});
 
  function revoke(url){
   clearTimeout(downloads.get(url));
@@ -11,6 +14,7 @@ export function initializeLocalFiles({window,document}){
  }
  function clear(){
   running?.abort();
+  editors.closeAll();
   picker.value='';
   list.replaceChildren();
   status.textContent='';
@@ -36,6 +40,15 @@ export function initializeLocalFiles({window,document}){
    details.textContent=file.unreadable?'File could not be authenticated':file.name+' · '+file.size.toLocaleString()+' bytes';
    row.append(details);
    if(!file.unreadable){
+    if(isTextFile(file.name)){
+     const edit=document.createElement('button');
+     edit.textContent='Edit';
+     edit.onclick=()=>{
+      try{editors.open(file.id,window.localFiles);}
+      catch(error){status.textContent=error.message;}
+     };
+     row.append(edit);
+    }
     const download=document.createElement('button');
     download.textContent='Download';
     download.onclick=()=>run(async(store,signal)=>{
@@ -90,4 +103,5 @@ export function initializeLocalFiles({window,document}){
  window.addEventListener('pagehide',clear);
  window.addEventListener('iwa-vault-unlocked',()=>{panel.hidden=false;});
  panel.hidden=!window.vaultIsUnlocked?.();
+ return {refresh:()=>run(refresh)};
 }

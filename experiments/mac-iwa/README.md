@@ -174,6 +174,17 @@ combines both shared secrets and derives separate AES-256-GCM keys for the
 filename and file contents. IndexedDB stores the encrypted envelopes in the
 current browser profile, up to 32 files of 16 MiB each.
 
+Choose **Edit** beside a UTF-8 text or Markdown file to open it in a separate
+CodeMirror window. **Save encrypted** (Command-S or Ctrl-S) replaces the original
+encrypted file. If another window replaces or removes the file while it is open,
+reopen it to get the current version before saving.
+
+Markdown uses inline formatting for headings, emphasis, lists, quotes, code and
+links. The line being edited shows its original Markdown markers, and **Inline
+formatting** switches to source view. Formatting does not change the saved
+Markdown or fetch linked content. The editor is bundled in the signed IWA and
+works offline. Locking the vault closes the editor and discards unsaved edits.
+
 Vault backups carry the file key. The encrypted file records stay in this
 browser profile, so restoring the vault alone does not restore those records
 to another device. **Download** decrypts a file and saves a plaintext copy
@@ -189,6 +200,30 @@ the file list. After a fresh YubiKey PIV unlock, the saved entry reappeared
 and **Download** produced a file that matched the original byte for byte
 with `cmp`. Both copies also had the same SHA-256 digest.
 [Signed 0.20.64 Testing release](https://github.com/ve7jtb/gws-sequoia-chat/releases/tag/iwa-v0.20.64)
+
+### Signed Local files backups in Google Drive
+
+In **Local files**, connect Google Drive, choose your hybrid OpenPGP v6 signing
+identity, and back up. The review lists the eligible recovery methods. Each
+enrolled FIDO PRF credential requires its own assertion during backup creation.
+Hybrid PIV uses the enrolled public keys. A P-384-only method is excluded.
+
+Each backup creates a new Drive folder. Files are individually encrypted with
+fresh AES-256-GCM keys. A batch recovery key protects their key wrappers and
+the index. The batch key is wrapped to the vault's hybrid Local files key and
+each eligible FIDO PRF or hybrid PIV method. Original filenames and content
+remain encrypted, while the signed index binds the opaque Drive IDs and
+ciphertext digests. The index is uploaded last. A folder without an index is an
+incomplete upload and does not appear in the restore list.
+
+To restore, verify the index with the source signing identity, unlock the
+index, and select files. This downloads only the index and the files selected.
+Before moving to another vault, use **Export signing certificate** to save the
+source public certificate and record its full fingerprint separately. For
+cross-vault restore, supply that certificate and trusted fingerprint. Choose
+the exact saved FIDO credential or hybrid PIV method. The files are encrypted under the destination vault's
+Local files key. Duplicate names are kept as separate files. Older backups
+retain the recovery methods present when they were created.
 
 ## Backup-first Level 3 hardware validation (0.20.53)
 

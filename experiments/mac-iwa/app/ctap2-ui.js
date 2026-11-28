@@ -36,12 +36,14 @@ el('fido-rp').options[1].textContent='Legacy Sequoia extension — '+extensionRp
 el('fido-serial').value=localStorage.getItem('iwa-fido-expected-serial')||'';
 el('fido-serial').addEventListener('change',()=>{const v=el('fido-serial').value.trim();if(/^[1-9][0-9]{0,9}$/.test(v))localStorage.setItem('iwa-fido-expected-serial',v);});
 function selectedSerial(){const serial=el('fido-serial').value.trim();if(!/^[1-9][0-9]{0,9}$/.test(serial))throw Error('Enter the expected YubiKey serial in Vault → FIDO enrollment settings.');localStorage.setItem('iwa-fido-expected-serial',serial);return serial;}
-async function run(fn,{quietMissing=false}={}){
+async function run(fn,{quietMissing=false,signal}={}){
  if(active)throw Error('A FIDO operation is already running.');
  const controller=new AbortController();active=controller;
- try{return await fn({signal:controller.signal,progress});}
+ const abort=()=>controller.abort();
+ signal?.addEventListener('abort',abort,{once:true});
+ try{signal?.throwIfAborted();return await fn({signal:controller.signal,progress});}
  catch(e){if(!quietMissing||e.code!=='YUBIKEY_NOT_FOUND')complete(e.message+' No automatic retry was performed.',false);throw e;}
- finally{active=null;el('fido-pin-input').value='';}
+ finally{signal?.removeEventListener('abort',abort);active=null;el('fido-pin-input').value='';}
 }
 function promptPin({serial,rpId,retries,purpose},signal,creating=false){
  const dialog=el('fido-pin-dialog'),input=el('fido-pin-input');

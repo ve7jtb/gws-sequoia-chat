@@ -2,7 +2,13 @@
 // v6 salt, signature template and pending digest. The main page relays a bounded
 // digest request to the fixed native signer; it never receives a private key.
 import {signingFailure,signingFailurePhase} from './signing-phases.js';
-export async function signAndEncrypt(material, compose, signDigest, options = {}) {
+export function signAndEncrypt(material,compose,signDigest,options){
+ return sign(material,{type:'prepare',compose},signDigest,options);
+}
+export function signDetached(material,payload,signDigest,options){
+ return sign(material,{type:'prepare-detached',payload},signDigest,options);
+}
+async function sign(material, input, signDigest, options = {}) {
   const createWorker = options.createWorker || (() => new Worker('/signing-worker.js', {type: 'module'}));
   const timeoutMs = options.timeoutMs ?? 360000;
   const signal = options.signal;
@@ -71,13 +77,17 @@ export async function signAndEncrypt(material, compose, signDigest, options = {}
         })();
         return;
       }
-      if (data.type === 'complete' && stage === 'finalizing' &&
+      if (input.type==='prepare-detached'&&data.type==='detached'&&stage==='finalizing'&&
+          typeof data.signature==='string'&&data.signature.length>0&&data.signature.length<=88000){
+        stage='done';finishResult({signature:data.signature});return;
+      }
+      if (input.type==='prepare'&&data.type === 'complete' && stage === 'finalizing' &&
           typeof data.cipher === 'string' && data.cipher.length > 0 && data.cipher.length <= 349528) {
         stage = 'done'; finishResult({cipher: data.cipher}); return;
       }
       fail('Unexpected signing response; no retry.');
     };
-    worker.postMessage({type: 'prepare', requestId, material, compose});
+    worker.postMessage({...input, requestId, material});
     return await result;
   } finally {
     clearTimeout(timer);

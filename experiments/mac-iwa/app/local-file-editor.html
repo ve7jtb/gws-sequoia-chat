@@ -1,0 +1,22 @@
+<!doctype html>
+<html lang="en">
+<head>
+ <meta charset="utf-8">
+ <meta name="viewport" content="width=device-width, initial-scale=1">
+ <title>Local file editor · Sequoia Chat Lab</title>
+ <link rel="stylesheet" href="/local-file-editor.css">
+ <script type="module" src="/vendor/local-file-editor.js"></script>
+</head>
+<body>
+ <header>
+  <h1 id="file-name">Local file editor</h1>
+  <div class="actions">
+   <button type="button" id="style" aria-pressed="true" hidden>Inline formatting</button>
+   <button type="button" id="save" disabled>Save encrypted</button>
+   <button type="button" id="close">Close</button>
+  </div>
+ </header>
+ <main id="editor" aria-label="File editor"></main>
+ <footer id="status" role="status">Opening encrypted local file…</footer>
+</body>
+</html>

@@ -42,6 +42,12 @@ test('file key survives vault restore, with ciphertext scoped to the original va
   async list(vaultId){return [...records.values()].filter(row=>row.vaultId===vaultId);},
   async read(vaultId,id){return records.get(vaultId+id);},
   async add(row){records.set(row.vaultId+row.id,row);},
+  async replace(row,revision){
+   const key=row.vaultId+row.id;
+   const current=records.get(key);
+   if(!current?.nameIv.every((byte,i)=>byte===revision[i]))throw Error('File changed.');
+   records.set(key,row);
+  },
   async remove(vaultId,id){records.delete(vaultId+id);},
  };
  const snapshot=()=>({unlocked:vault.unlocked,vaultId:vault.record?.id,revision:vault.record?.revision,items:vault.data?.items||[]});
@@ -89,8 +95,20 @@ test('file key survives vault restore, with ciphertext scoped to the original va
  await vault.unlock(backup,wrapper.id,secret);
  const restored=service();
  assert.deepEqual(await restored.list(),known);
- assert.equal(new TextDecoder().decode((await restored.open(id)).plain),'synthetic local content');
+ const original=await restored.open(id);
+ assert.equal(new TextDecoder().decode(original.plain),'synthetic local content');
+ const updated='saved edit with a longer payload';
+ const newRevision=await restored.replace(id,original.name,new TextEncoder().encode(updated),original.revision);
+ assert.notDeepEqual(newRevision,original.revision);
+ await assert.rejects(restored.replace(id,original.name,Uint8Array.of(99),original.revision),/File changed/);
+ const fresh=await restored.open(id);
+ assert.equal(fresh.name,original.name);
+ assert.equal(new TextDecoder().decode(fresh.plain),updated);
+ assert.deepEqual(fresh.revision,newRevision);
+ assert.notDeepEqual((await storage.read(backup.id,id)).nameBox,before.nameBox);
+ assert.equal((await restored.list()).length,2);
  await restored.remove(id);
+ await assert.rejects(restored.replace(id,fresh.name,Uint8Array.of(99),fresh.revision),/File changed/);
  assert.equal((await restored.list()).length,1);
  vault.lock();
 });

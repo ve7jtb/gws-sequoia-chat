@@ -364,7 +364,14 @@ async function bootstrap(){
   }});
  await refreshCertificates();
  const {initializeSsh}=await import('./ssh/ui.js');await initializeSsh({window,document}).refresh();
- const {initializeLocalFiles}=await import('./local-files/ui.js');initializeLocalFiles({window,document});
+ const {initializeLocalFiles}=await import('./local-files/ui.js');
+ const localFilesUi=initializeLocalFiles({window,document});
+ const {initializeFileBackup}=await import('./local-files/backup-ui.js');
+ initializeFileBackup({window,document,transport:driveTransport,connect:driveConnect,
+  identities:()=>sendIdentities.filter(backupSigningIdentity).map(identity=>({id:identity.id,label:identityLabel(identity)})),
+  selectSigner:selectFileBackupSigner,refreshFiles:localFilesUi.refresh,
+ });
+ window.fileBackupPivCertificate=fileBackupPivCertificate;
  await refreshAccount();await softwareUi.refresh();
  say(ownEmail?'Ready. Local certificates and account settings are available; unlock the vault and sign in to Google.':'Ready. Configure your Google account in Account. Contacts, saved identities and the existing vault are available.');tab(ownEmail?'inbox':'account-settings');
 }
@@ -676,24 +683,80 @@ window.addEventListener('pagehide',()=>{clearDrive();softwareTestAbort?.abort();
 // bearer tokens or persist OAuth material. The public review is consumed before
 // uploading so a failure can never silently re-send or fall back to email.
 let driveClient=null,drivePage='',driveAuth=null;
+const backupSigningIdentity=identity=>identity.version===6&&identity.pqSigning===true;
+async function selectFileBackupSigner(id){
+ driveVaultGate();
+ const account=accountSnapshot;assertAccount(account);
+ const identity=await identitySelection.get(id,ownEmail);
+ if(!backupSigningIdentity(identity))throw Error('Choose a hybrid OpenPGP v6 signing identity.');
+ return {fingerprint:identity.fingerprint,certificate:identity.certificate,async sign(payload,signal){
+  if(busy)throw Error('Finish the current operation before signing the backup.');
+  operationBusy(true);
+  try{
+   const guard=async()=>{signal.throwIfAborted();driveVaultGate();assertAccount(account);await identitySelection.assert(identity);signal.throwIfAborted();};
+   await guard();
+   const request=identityRequest(identity),binding=identitySelection.nativeBinding(identity);
+   const issued=await request('chat-selected-signing-material',{identity:binding},{signal});
+   const material=await identitySelection.validateMaterial(issued,identity,'signing');
+   const {signDetached}=await import('./signing-session.js');
+   const result=await signDetached(material,payload,async input=>{
+    await guard();
+    return request('chat-sign-digest',input,{signal});
+   },{signal,createWorker:()=>new Worker(signingWorkerURL(),{type:'module'})});
+   await guard();return result.signature;
+  }finally{operationBusy(false);}
+ }};
+}
+async function fileBackupPivCertificate(binding){
+ const {inspectIdentity}=await import('./identities/client.js');
+ // An already-authenticated local bundle can supply the public key even
+ // when this particular recovery card is away from the computer.
+ const inventory=await ownIdentityStore.list();
+ for(const identity of inventory.identities){
+  if(identity.serial!==binding.serial||!identity.bundleSignatureVerified)continue;
+  for(const candidate of identity.certificates){
+   if(candidate.version!==6)continue;
+   const certificate=await inspectIdentity(candidate.certificate);
+   if(certificate.version===6&&certificate.profile==='level3'&&certificate.recipientKey===binding.recipientKey)
+    return candidate.certificate;
+  }
+ }
+ if(busy)throw Error('Finish the current operation before reading the recovery card.');
+ operationBusy(true);
+ try{
+  const {prepareVaultMaterial}=await import('./vault/hardware.js');
+  const {inspectBundle}=await import('./identities/client.js');
+  const {parseCardBundle}=await import('./identities/bundle.js');
+  // Reading a recovery card must not change the signing identity inventory.
+  const result=await prepareVaultMaterial({
+   serial:binding.serial,piv:window.SequoiaSmartCardPiv,inspectBundle,inspectIdentity,parseCardBundle,
+  });
+  if(!result.certificate||result.serial!==binding.serial||result.identity?.recipientKey!==binding.recipientKey)
+   throw Error('Connect the enrolled Level 3 hybrid YubiKey.');
+  return result.certificate;
+ }finally{operationBusy(false);}
+}
 function driveVaultGate(){window.vaultGate();if(!window.vaultIsUnlocked?.())throw Error('Create and unlock the credential vault first (Vault tab).');}
 async function driveTransport(){
  if(!driveClient){const {createDriveFiles}=await import('./drive-files.js');driveClient=createDriveFiles({gate:driveVaultGate});}
  return driveClient;
 }
 function clearDrive(){driveAuth?.abort();driveAuth=null;driveClient?.clear();drivePage='';$('drive-auth').hidden=true;$('drive-files-list').replaceChildren();$('drive-status').textContent='Drive disconnected; temporary access token cleared.';}
-async function driveConnect(){
+async function driveConnect(authLink=$('drive-auth'),signal){
  if(busy)throw Error('An operation is already running.');driveVaultGate();clearDrive();
+ signal?.throwIfAborted();
  const auth=new AbortController();driveAuth=auth;operationBusy(true);
+ const abort=()=>auth.abort();
+ signal?.addEventListener('abort',abort,{once:true});
  try{
   const {runLoopbackPkceOAuth,getLoopbackClientId,getLoopbackClientSecret}=await import('./google-loopback-oauth.js');
   const {DRIVE_SCOPE}=await import('./drive-files.js'),clientId=getLoopbackClientId();
   const session=await runLoopbackPkceOAuth({clientId,clientSecret:getLoopbackClientSecret(clientId),scopes:[DRIVE_SCOPE],signal:auth.signal,
-   onAuthUrl:url=>{$('drive-auth').href=url;$('drive-auth').hidden=false;}});
+   onAuthUrl:url=>{authLink.href=url;authLink.hidden=false;}});
   window.vaultGate();if(driveAuth!==auth||auth.signal.aborted)throw Error('Drive sign-in cancelled');
-  (await driveTransport()).connect(session);$('drive-auth').hidden=true;
+  (await driveTransport()).connect(session);
   $('drive-status').textContent='Drive connected with drive.file only. No files uploaded. Select the intended Google account in consent; storage account may differ from signing identity.';
- }finally{operationBusy(false);}
+ }finally{signal?.removeEventListener('abort',abort);authLink.hidden=true;operationBusy(false);}
 }
 async function driveList(more=false){
  const result=await (await driveTransport()).list(more?drivePage:'');

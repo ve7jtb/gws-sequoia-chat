@@ -8,14 +8,17 @@ const decryptionWorkerPolicy=globalThis.trustedTypes?.createPolicy('sequoia-decr
 async function decryptInIwa(options){
  if(options.identity?.provider==='software'&&typeof options.native!=='function')throw Error('Software decryption provider is unavailable; no native fallback.');
  if(busy)throw Error('An operation is already running.');
+ options.signal?.throwIfAborted();
  operationBusy(true);decryptionAbort=new AbortController();
+ const controller=decryptionAbort,abort=()=>controller.abort();
+ options.signal?.addEventListener('abort',abort,{once:true});
  try{
   const {decryptWithHardware}=await import('./decryption-session.js');
   // The selected identity fixes the component provider. A software failure must
   // never fall back to a hardware request (or the reverse).
   return await decryptWithHardware({...options,native:options.native||hardwareRequest,signal:decryptionAbort.signal,
    createWorker:()=>new Worker(decryptionWorkerPolicy?decryptionWorkerPolicy.createScriptURL('/decryption-worker.js'):'/decryption-worker.js',{type:'module'})});
- }finally{decryptionAbort=null;operationBusy(false);}
+ }finally{options.signal?.removeEventListener('abort',abort);decryptionAbort=null;operationBusy(false);}
 }
 // A fresh worker per message bounds lifetime and drops decrypted content on
 // completion. A timeout never retries hardware or falls back to native verify.

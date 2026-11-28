@@ -55,6 +55,19 @@ export function createLocalFileStorage(){
     rows.add(row);
    };
   }),
+  replace:(row,revision,signal)=>transact('readwrite',signal,(rows,_done,fail)=>{
+   // Compare and write in the same transaction so another window cannot be overwritten.
+   const request=rows.get([row.vaultId,row.id]);
+   request.onsuccess=()=>{
+    const existing=request.result;
+    if(!existing||existing.keyId!==row.keyId||!(existing.nameIv instanceof Uint8Array)||
+       existing.nameIv.length!==revision.length||!existing.nameIv.every((byte,i)=>byte===revision[i])){
+     fail('This file changed or was removed. Reopen it before saving.');
+     return;
+    }
+    rows.put(row);
+   };
+  }),
   remove:(vaultId,id,signal)=>transact('readwrite',signal,rows=>{rows.delete([vaultId,id]);}),
  };
 }

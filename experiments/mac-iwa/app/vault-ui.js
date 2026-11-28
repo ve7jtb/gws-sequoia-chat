@@ -1,3 +1,5 @@
+import {eligibleBackupMethods,sealRecoveryKey} from './local-files/drive-backup.js';
+import {extensionRp} from './ctap2-smartcard.js';
 import {createBackupVaultAccess,registerBackupVaultSession} from './vault/backup-session.js';
 import {createLocalFileStore} from './local-files/store.js';
 import {createSshTrustStore} from './ssh/trust.js';
@@ -88,6 +90,97 @@ const softwareIdentities=createSoftwareIdentityStore({
 window.sshTrust= createSshTrustStore(identityVaultAccess);
 window.sshAddressBook=createSshAddressBook(identityVaultAccess);
 window.localFiles=createLocalFileStore(identityVaultAccess);
+// Recovery runs against the source backup's exact binding, in a temporary
+// operation on this page. It never loads the source vault into the engine.
+async function withFileRecovery(signal,fn){
+ if(active||busy||!vaultStillUnlocked())throw Error('Unlock the destination vault and finish the current operation first.');
+ const source=identityVaultAccess.snapshot();
+ active=true;activeEpoch=epoch;
+ const guard=()=>{signal?.throwIfAborted();if(!sameVault(source))throw Error('Local files vault changed or locked.');};
+ try{
+  await identityVaultAccess.assertCurrent(source);
+  guard();const result=await fn(guard);
+  try{await identityVaultAccess.assertCurrent(source);guard();touch();return result;}
+  catch(error){if(result instanceof Uint8Array)result.fill(0);throw error;}
+ }
+ finally{active=false;}
+}
+async function fileBackupPrf(binding,signal){
+ // An explicit credential ID prevents silent discovery or credential creation.
+ if(busy)throw Error('Finish the current operation before using the FIDO backup credential.');
+ operationBusy(true);
+ try{
+  const result=await prf({binding:structuredClone(binding)},{signal});
+  el('fido-pin-dialog').close();
+  return result;
+ }finally{operationBusy(false);}
+}
+window.localFileBackupRecovery=Object.freeze({
+ async plan(signal){
+  const {vaultId,revision,epoch}=identityVaultAccess.snapshot();
+  const plan={vaultId,revision,epoch};
+  await this.check(plan,signal);
+  return {...plan,methods:eligibleBackupMethods(engine.record,extensionRp())};
+ },
+ async check(plan,signal){
+  signal?.throwIfAborted();
+  await identityVaultAccess.assertCurrent(plan);
+  signal?.throwIfAborted();
+ },
+ async wrap(header,method,batchKey,signal){
+  return withFileRecovery(signal,async guard=>{
+   const {id,type,binding}=method;
+   if(type==='prf'){
+    // Same exact RP and credential as enrollment, with a backup-specific PRF salt.
+    const recovery={id,type,binding:{rpId:binding.rpId,credentialId:binding.credentialId,salt:b64(random(32)),
+     ...(binding.serial?{serial:binding.serial}:{})}};
+    const secret=await fileBackupPrf(recovery.binding,signal);
+    try{guard();return {...recovery,box:await sealRecoveryKey(header,recovery,secret,batchKey)};}
+    finally{secret.fill(0);}
+   }
+   if(binding.kind==='mlkem1024-p384-v1'){
+    const result=await wrapLevel5({serial:binding.serial,level5:{kemPublic:binding.kemPublic,ecPublic:binding.ecPublic}},
+     input=>wasm('level5-encapsulate',input));
+    const recovery={id,type,binding:result.binding};
+    try{guard();return {...recovery,box:await sealRecoveryKey(header,recovery,result.secret,batchKey)};}
+    finally{result.secret.fill(0);}
+   }
+   if(binding.kind!=='hybrid')throw Error('Classical-only PIV recovery is unavailable for file backups.');
+   // Prefer a saved, verified bundle, but permit a fresh signed-bundle read.
+   // Bind the certificate's encryption key to the enrolled subkey fingerprint.
+   const certificate=await window.fileBackupPivCertificate(binding);
+   guard();
+   const {cipher,recipientKey}=await wasm('wrap',{certificate,secret:b64(batchKey),vaultId:header.backupId,wrapperId:id});
+   if(recipientKey!==binding.recipientKey)throw Error('Hybrid recipient differs from the enrolled key.');
+   return {id,type,binding:{kind:'hybrid',serial:binding.serial,recipientKey,cipher}};
+  });
+ },
+ async open(header,method,signal){
+  return withFileRecovery(signal,async guard=>{
+   const {binding}=method;
+   let secret,batchKey;
+   try{
+    if(method.type==='prf')secret=await fileBackupPrf(binding,signal);
+    else if(binding.kind==='hybrid'||binding.kind==='mlkem1024-p384-v1'){
+     const usesDirectPiv=binding.kind==='mlkem1024-p384-v1';
+     if(usesDirectPiv)operationBusy(true);
+     try{
+      secret=await openPivWrapper({id:header.backupId},method,{
+       request:(op,data,options)=>hardwareRequest(op,data,{...options,signal}),
+       vaultRequest:(op,data)=>hardwareRequest(op,data,{signal}),decrypt:options=>decryptInIwa({...options,signal}),guard,
+      });
+     }finally{if(usesDirectPiv)operationBusy(false);}
+    }else throw Error('Classical-only PIV recovery is unavailable for file backups.');
+    guard();
+    batchKey=binding.kind==='hybrid'?secret.slice():await sealRecoveryKey(header,method,secret);
+    guard();
+    return batchKey;
+   }catch(error){batchKey?.fill(0);throw error;}
+   finally{secret?.fill(0);}
+  });
+ },
+ currentVaultId:()=>vaultStillUnlocked()?engine.record?.id:null,
+});
 window.importedSshKeys=createImportedSshStore(identityVaultAccess);
 window.softwareIdentities=Object.freeze(softwareIdentities);
 async function run(fn){if(active||busy){tell('Finish the current operation first.');return;}active=true;const token=activeEpoch=epoch;try{await fn(()=>{if(token!==epoch)throw Error('Vault operation cancelled by locking.');});touch();}catch(e){tell(e.message);if(e.code!=='YUBIKEY_NOT_FOUND')window.directFido?.complete(e.message,false);}finally{active=false;render();}}

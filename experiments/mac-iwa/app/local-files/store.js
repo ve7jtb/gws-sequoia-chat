@@ -1,3 +1,4 @@
+import {b64,bytes} from '../vault/core.js';
 import {localFileCrypto} from './client.js';
 import {createLocalFileStorage,maxBytes} from './storage.js';
 
@@ -71,8 +72,47 @@ export function createLocalFileStore(access,{storage=createLocalFileStorage(),op
    const fileBox=new Uint8Array(await row.fileBox.arrayBuffer());
    await check();
    const result=await operate('open',{vaultId,keyId:key.id,publicKey:key.publicKey,seed:key.seed,row:{...row,fileBox}},{signal});
-   try{await check();return result;}
+   try{await check();return {...result,revision:row.nameIv};}
    catch(error){result.plain.fill(0);throw error;}
+  },
+  async replace(id,name,plain,revision,signal){
+   try{
+    if(!(plain instanceof Uint8Array)||plain.length>maxBytes)throw Error('Choose a file up to 16 MiB.');
+    if(!(revision instanceof Uint8Array)||revision.length!==12)throw Error('Missing local file revision.');
+    const {vaultId,key,check}=await context(signal);
+    if(!key)throw Error('Restore the vault containing this local file store key.');
+    const sealed=await operate('seal',{vaultId,keyId:key.id,publicKey:key.publicKey,id,name,plain},{signal});
+    await check();
+    await storage.replace({...sealed,fileBox:new Blob([sealed.fileBox])},revision,signal);
+    await check();
+    return sealed.nameIv;
+   }finally{
+    if(plain instanceof Uint8Array&&plain.byteLength)plain.fill(0);
+   }
+  },
+  async wrapBackupKey(backupId,secret,signal){
+   const {vaultId,key,check}=await context(signal);
+   if(!key||secret.length!==32)throw Error('An existing Local files key is required.');
+   // Reuse the authenticated hybrid envelope with the backup UUID as its ID.
+   const plain=secret.slice();
+   try{
+    const row=await operate('seal',{vaultId,keyId:key.id,publicKey:key.publicKey,id:backupId,name:'Drive backup key',plain},{signal});
+    await check();
+    return Object.fromEntries(Object.entries(row).map(([name,value])=>[name,value instanceof Uint8Array?b64(value):value]));
+   }finally{if(plain.byteLength)plain.fill(0);}
+  },
+  async unwrapBackupKey(backupId,box,signal){
+   const {vaultId,key,check}=await context(signal);
+   if(!key||box.vaultId!==vaultId||box.keyId!==key.id||box.id!==backupId||box.size!==32)
+    throw Error('Select an authenticator from the source backup.');
+   const row={...box};
+   for(const name of ['capsule','nameIv','fileIv','nameBox','fileBox'])row[name]=bytes(box[name]);
+   const result=await operate('open',{vaultId,keyId:key.id,publicKey:key.publicKey,seed:key.seed,row},{signal});
+   try{
+    await check();
+    if(result.name!=='Drive backup key'||result.plain.length!==32)throw Error('Invalid Local files backup key.');
+    return result.plain;
+   }catch(error){result.plain.fill(0);throw error;}
   },
   async remove(id,signal){
    const {vaultId,check}=await context(signal);

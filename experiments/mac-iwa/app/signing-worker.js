@@ -6,40 +6,44 @@ import {composeMime} from './message-mime.js';
 import {completeCompanion} from './companion/complete.js';
 import {signingFailurePhase} from './signing-phases.js';
 
-let stage = 'new', requestId, material, componentRequest, failurePhase = 'signing-preparation';
+let stage = 'new', requestId, material, componentRequest, detached, failurePhase = 'signing-preparation';
 self.onmessage = async ({data}) => {
   try {
     if (!data || JSON.stringify(data).length > 800000) throw Error('Request limit');
-    if (stage === 'new' && data.type === 'prepare') {
+    if (stage === 'new' && ['prepare','prepare-detached'].includes(data.type)) {
       // Mark the worker occupied before asynchronous module initialization.
       // A duplicate prepare cannot replace its pending payload or v6 salt.
       stage = 'preparing';
       requestId = data.requestId;
       if (!/^[A-F0-9]{64}$/.test(requestId)) throw Error('Invalid operation');
       material = data.material;
-      const compose = data.compose;
-      if (!material || !compose || compose.sender !== material.senderEmail ||
-          compose.recipient !== material.recipientEmail || compose.subject !== material.subject ||
-          !/^[a-f0-9]{48}$/.test(material.review)) throw Error('Compose binding mismatch');
-      const payload = composeMime(compose);
-      // Encryption's input includes both the clear payload and its signed
-      // packet stream. Reject a worst-case oversized envelope before asking
-      // the hardware for a signature, rather than failing after PIN/touch.
-      const bytes = Math.floor(payload.length / 4) * 3;
-      const signingOverhead = 8192;
-      const envelopeBound = payload.length + Math.ceil((bytes + signingOverhead) / 3) * 4 +
-        material.senderCertificate.length + material.recipientCertificate.length + 4096;
-      if (envelopeBound > 800000) throw Error('Signed encryption envelope limit');
+      detached=data.type==='prepare-detached';
+      if(!material||!/^[a-f0-9]{48}$/.test(material.review))throw Error('Signing review required');
+      let payload;
+      if(detached){
+       if(typeof data.payload!=='string'||data.payload.length<1||data.payload.length>2048)throw Error('Detached payload limit');
+       payload=data.payload;
+      }else{
+       const compose=data.compose;
+       if(!compose||compose.sender!==material.senderEmail||compose.recipient!==material.recipientEmail||
+          compose.subject!==material.subject)throw Error('Compose binding mismatch');
+       payload=composeMime(compose);
+       // Reserve room for both clear and signed packet streams before prompting.
+       const bytes=Math.floor(payload.length/4)*3;
+       const envelopeBound=payload.length+Math.ceil((bytes+8192)/3)*4+
+         material.senderCertificate.length+material.recipientCertificate.length+4096;
+       if(envelopeBound>800000)throw Error('Signed encryption envelope limit');
+      }
       await init();
-      // Another queued malformed request may have cancelled this operation
-      // while init yielded. Such cancellation must not create signing state.
-      if (stage !== 'preparing') throw Error('Cancelled operation');
-      // The optional LibrePGP v5 wire mode is isolated from RFC 9580 in
-      // this increment. Inspect the actual certificates before requesting a
-      // private signature; UI labels cannot authorize a mixed-format message.
-      const own = JSON.parse(inspect_public(JSON.stringify({certificate:material.senderCertificate})));
-      const peer = JSON.parse(inspect_public(JSON.stringify({certificate:material.recipientCertificate})));
-      if ((own.version===5)!==(peer.version===5)) throw Error('Select v5 certificates for both ends of LibrePGP compatibility');
+      // A malformed request queued during initialization can cancel this one.
+      if(stage!=='preparing')throw Error('Cancelled operation');
+      const own=JSON.parse(inspect_public(JSON.stringify({certificate:material.senderCertificate})));
+      if(detached){
+       if(own.version!==6)throw Error('Detached backup signature requires a v6 identity');
+      }else{
+       const peer=JSON.parse(inspect_public(JSON.stringify({certificate:material.recipientCertificate})));
+       if((own.version===5)!==(peer.version===5))throw Error('Select v5 certificates for both ends of LibrePGP compatibility');
+      }
       const request = componentRequest = JSON.parse(prepare_signing(JSON.stringify({
         senderCertificate: material.senderCertificate, senderEmail: material.senderEmail,
         payload, requestId
@@ -68,6 +72,11 @@ self.onmessage = async ({data}) => {
       failurePhase = 'signature-finalization';
       const signed = JSON.parse(finalize_signing(JSON.stringify(signature)));
       if (signed.requestId !== requestId) throw Error('Operation mismatch');
+      if(detached){
+       stage='done';material=componentRequest=undefined;
+       self.postMessage({type:'detached',requestId,signature:signed.signature});
+       self.close();return;
+      }
       // Pass only encryption inputs: the detached signature and operation
       // metadata are not part of encrypt_signed's contract or size budget.
       failurePhase = 'recipient-encryption';
