@@ -324,9 +324,25 @@ recovery after simulated primary loss; independent per-device PUK/management key
 public bundle readback; and invalid, untrusted, expired or substituted SCP card
 certificates, altered responses, dropped sessions and downgrade refusal.
 
-Current status: local IWA preview 0.9 has experimental PIV/PRF envelope code and
-software tests, but its first live PIV vault attempt stopped before saving and
-live FIDO PRF testing is pending. It does not yet implement this provisioning
-application, administration-secret lifecycle, authenticated SCP, recovery image,
-private-key cloning, or automatic migration of gws credentials. Do not interpret
-existing mail interoperability tests as validation of these proposed features.
+### Verified IWA vault unlock and restore
+
+- On macOS, IWA preview 0.9 enrolled PIV and FIDO PRF on the same vault.
+  Each method unlocked the saved synthetic item after a separate app restart.
+  An earlier intermittent PIV decapsulation failure remained unexplained.
+  [Mac restart tests](../experiments/mac-iwa/README.md#historical-iwa-credential-vault-preview-09)
+- On Chromebook, IWA 0.20.35 unlocked a restored vault with its existing
+  FIDO PRF credential, then enrolled ML-KEM-768 + X25519 hybrid PIV.
+  A fresh hybrid PIV unlock passed over Web Smart Card with SCP11b
+  enabled. FIDO PRF stayed enrolled, and the hardware audit matched the baseline.
+  [Chromebook hybrid vault validation](../experiments/mac-iwa/README.md#chromebook-hybrid-vault-validation-02035)
+- IWA 0.20.68 restored the encrypted Google Drive backup with hybrid PIV
+  on both macOS and Chromebook. Each restore used one PIV PIN prompt
+  and left the vault unlocked. The audited PIV keys and policies and the
+  recorded FIDO settings matched their baselines.
+  [Mac restore](../experiments/mac-iwa/README.md#macos-google-drive-restore-with-hybrid-piv-02068-testing)
+  · [Chromebook restore](../experiments/mac-iwa/README.md#chromebook-google-drive-restore-with-hybrid-piv-02068-testing)
+
+These runs validate the IWA workflows under the tested configurations.
+Validation of the provisioning and recovery application described here,
+including the administration-secret lifecycle and restricted recovery image,
+remains a separate milestone.
