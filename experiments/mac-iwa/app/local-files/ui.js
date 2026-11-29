@@ -1,8 +1,9 @@
 import {createLocalFileEditors,isTextFile} from './editor-window.js';
 
-export function initializeLocalFiles({window,document}){
+export function initializeLocalFiles({window,document,exportPgp,importPgp}){
  const $=id=>document.getElementById('local-files-'+id);
  const panel=$('tab'),picker=$('upload'),list=$('list'),status=$('status');
+ const newDialog=$('new-dialog'),newForm=$('new-form'),newName=$('new-name'),newFormat=$('new-format'),newError=$('new-error');
  let running=null;
  const downloads=new Map();
  const editors=createLocalFileEditors({window,report:message=>{status.textContent=message;},onSaved:()=>run(refresh)});
@@ -15,7 +16,11 @@ export function initializeLocalFiles({window,document}){
  function clear(){
   running?.abort();
   editors.closeAll();
+  if(newDialog.open)newDialog.close();
+  newForm.reset();
+  newError.textContent='';
   picker.value='';
+  $('verify-import').hidden=true;
   list.replaceChildren();
   status.textContent='';
   refreshUnlockKey();
@@ -23,6 +28,37 @@ export function initializeLocalFiles({window,document}){
   panel.hidden=true;
   document.getElementById('local-files').hidden=true;
  }
+ $('new').onclick=()=>{
+  if(!window.vaultIsUnlocked?.()||newDialog.open)return;
+  newForm.reset();
+  newError.textContent='';
+  newDialog.showModal();
+ };
+ $('new-cancel').onclick=()=>newDialog.close();
+ newForm.onsubmit=event=>{
+  event.preventDefault();
+  if(!window.vaultIsUnlocked?.())return;
+  const base=newName.value.trim(),extension=newFormat.value;
+  if(extension!=='.md'&&extension!=='.txt'){
+   newError.textContent='Choose Markdown or plain text.';
+   return;
+  }
+  const suffix=base.match(/\.(?:md|txt)$/i)?.[0].toLowerCase();
+  if(suffix&&suffix!==extension){
+   newError.textContent='The file extension must match the selected format.';
+   return;
+  }
+  const name=suffix?base:base+extension;
+  if(!base||base==='.'||base==='..'||/[\\/\x00-\x1f\x7f]/.test(base)||name.length>255){
+   newError.textContent='Enter a valid file name of up to 255 characters including the extension.';
+   return;
+  }
+  try{
+   editors.create(name,window.localFiles);
+   newDialog.close();
+   newForm.reset();
+  }catch(error){newError.textContent=error.message;}
+ };
  function refreshUnlockKey(){
   const serial=window.monitoredVaultUnlockSerial?.();
   const label=$('unlock-key');
@@ -64,6 +100,12 @@ export function initializeLocalFiles({window,document}){
      showDownload(result);
     });
     row.append(download);
+   if(exportPgp){
+    const encrypted=document.createElement('button');
+    encrypted.textContent='Export signed and encrypted .pgp';
+    encrypted.onclick=()=>exportPgp(file);
+    row.append(encrypted);
+   }
    }
    const remove=document.createElement('button');
    remove.textContent='Delete';
@@ -101,9 +143,17 @@ export function initializeLocalFiles({window,document}){
    await store.add(file,signal);
    if(signal.aborted)return;
    picker.value='';
+   $('verify-import').hidden=true;
    await refresh(store,signal);
    if(!signal.aborted)status.textContent='File encrypted and saved.';
   });
+ };
+ picker.onchange=()=>{
+  $('verify-import').hidden=!importPgp||!/\.pgp$/i.test(picker.files[0]?.name||'');
+ };
+ $('verify-import').onclick=()=>{
+  const file=picker.files[0];
+  if(file&&importPgp)importPgp(file).catch(error=>{if(window.vaultIsUnlocked?.())status.textContent=error.message;});
  };
  panel.onclick=()=>run(refresh);
  window.addEventListener('iwa-vault-locked',clear);

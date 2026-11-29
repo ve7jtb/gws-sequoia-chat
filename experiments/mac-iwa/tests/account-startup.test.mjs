@@ -10,6 +10,10 @@ import * as accountModule from '../app/account-settings.js';
 import {createTransport} from '../app/google-transport.js';
 import {createProviderSelection} from '../app/identities/providers.js';
 import {signingFailureLabel} from '../app/signing-phases.js';
+import {createComposeReviews} from '../app/compose-review.js';
+import {createDriveFiles,DRIVE_SCOPE} from '../app/drive-files.js';
+import * as attachments from '../app/local-files/attachments.js';
+import * as mime from '../app/message-mime.js';
 const source=fs.readFileSync(new URL('../app/app.js',import.meta.url),'utf8');
 function memoryStorage(){const rows=new Map();return {getItem:key=>rows.get(key)??null,setItem:(key,value)=>rows.set(key,value),removeItem:key=>rows.delete(key)};}
 function application(savedEmail){
@@ -73,6 +77,88 @@ test('ordinary Gmail and Chat operations use browser transport with the IWA acco
  assert.equal(a.native.length,0);assert.equal(a.network.length,4);assert.deepEqual(a.profiles,Array(5).fill('sender@example.invalid'));
  // Losing the browser module cannot turn a read into a legacy native request.
  a.context.window.googleTransport=null;await assert.rejects(a.context.call('chat-mail-read',{message:'abc'}),/Browser Google transport/);assert.equal(a.native.length,0);
+});
+
+test('Local files picker holds IDs until signing and the explicit export destination controls the only output',async()=>{
+ const email='sender@example.invalid',a=application(email);
+ await a.start();
+ const {context,node}=a;
+ const file={id:'local',name:'saved.md',size:4};
+ const own={id:'own',email,fingerprint:'A'.repeat(64),profile:'level3',version:6,pqSigning:true};
+ const peer={id:'peer',email:'peer@example.invalid',fingerprint:'B'.repeat(64),version:6,pqEncryption:true,certificate:btoa('recipient')};
+ let reads=0,signatures=0,exports=[],uploads=[];
+ context.window.vaultIsUnlocked=()=>true;
+ context.window.localFiles={
+  async list(){return [file];},
+  async open(id){assert.equal(id,file.id);reads++;return {name:file.name,plain:Uint8Array.of(1,2,3,4)};},
+  async add(){assert.fail('Import preview must not save anything.');},
+ };
+ const create=context.document.createElement;
+ context.document.createElement=tag=>Object.assign(create(tag),{
+  setAttribute(){},click(){exports.push({name:this.download,url:this.href});},
+ });
+ const cipher=mime.b64(Uint8Array.of(0xc1,2,6,0,0xd2,2,2,0));
+ context.Blob=Blob;
+ context.URL={createObjectURL(blob){
+  assert.equal(blob.type,'application/pgp-encrypted');
+  assert.equal(blob.size,mime.bytes64(cipher).length);
+  return 'blob:test';
+ },revokeObjectURL(){}};
+ context.window.hardwareTransport.dispatch=async op=>{
+  if(op==='chat-selected-signing-material')return {review:'a'.repeat(48),senderEmail:email,senderCertificate:btoa('sender'),signingFingerprint:own.fingerprint};
+  assert.equal(op,'chat-sign-digest');signatures++;return {};
+ };
+ Object.assign(context,{own,peer,certs:{async trustedContact(id){assert.equal(id,peer.id);return peer;},async assertContact(){}},
+  selection:{async get(id){assert.equal(id,own.id);return own;},async assert(){},nativeBinding:()=>own,async validateMaterial(){}},
+ });
+ context.reviewEngine=createComposeReviews({certificateStore:context.certs,identitySelection:context.selection});
+ vm.runInContext('contacts=[peer];sendIdentities=[own];certificateStore=certs;identitySelection=selection;composeReviews=reviewEngine;',context);
+ const drive=createDriveFiles({fetcher:async(_url,{body})=>{
+  const bytes=new Uint8Array(await body.arrayBuffer());
+  assert(Buffer.from(bytes).includes(Buffer.from(mime.bytes64(cipher))));
+  assert(!new TextDecoder().decode(bytes).includes(file.name));
+  uploads.push(bytes);
+  return Response.json({id:'drive_id',name:'encrypted-test.pgp'});
+ }});
+ Object.assign(a.modules,{
+  './local-files/attachments.js':attachments,'./message-mime.js':mime,'./drive-files.js':{createDriveFiles:()=>drive},
+  './signing-session.js':{async signAndEncrypt(material,compose,sign){
+   assert.equal(material.service,'Local files');
+   assert.deepEqual(compose.attachments,[{name:file.name,data:'AQIDBA=='}]);
+   await sign({});
+   return {cipher};
+  }},
+ });
+ for(const service of ['mail','chat']){
+  node('transport').value=service;
+  await a.click('compose-local-files');
+  node('compose-local-picker').selectedOptions=[{value:file.id}];
+  await a.click('compose-local-add');
+  assert.match(node('compose-local-attachments').options[0].textContent,/saved\.md/);
+  assert.equal(reads,0);
+  context.clearLocalFileSelection();
+ }
+ const review=()=>{
+  context.reviewLocalPgp(file);
+  node('local-pgp-signer').value=own.id;node('local-pgp-recipient').value=peer.id;
+ };
+ review();await a.click('local-pgp-export');
+ assert.deepEqual(exports,[{name:'saved.md.pgp',url:'blob:test'}]);
+ assert.equal(uploads.length,0);
+ review();await a.click('local-pgp-drive');
+ assert.match(node('local-pgp-status').textContent,/Connect Google Drive/);
+ assert.equal(signatures,1);
+ drive.connect({scope:DRIVE_SCOPE,token:'fixture',expiresIn:60});
+ await a.click('local-pgp-drive');
+ assert.equal(uploads.length,1);
+ assert.equal(exports.length,1);
+ assert.equal(reads,2);
+ assert.equal(signatures,2);
+ assert.equal(a.native.length,0);
+ assert.equal(a.network.length,0);
+ await context.reviewLocalPgpImport(new File([mime.bytes64(cipher)],'sample.pgp'));
+ assert.equal(node('open').open,true);
+ assert.match(node('open-help').textContent,/trusted signer/);
 });
 test('manual configuration requires review and confirmation and preserves local inventory',async()=>{
  const a=application();await a.start();a.node('account-email').value='Sender@Example.Invalid';await a.click('account-review');

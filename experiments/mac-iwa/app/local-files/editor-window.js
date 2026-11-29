@@ -22,7 +22,7 @@ export function createLocalFileEditors({window,report,onSaved}){
  const sessions=new Map();
  const origin=window.location.origin;
 
- function open(id,store){
+ function open(id,store,newFile){
   if(!window.vaultIsUnlocked?.())throw Error('Unlock the vault first.');
   const existing=sessions.get(id);
   if(existing&&!existing.popup.closed){existing.popup.focus();return;}
@@ -32,8 +32,9 @@ export function createLocalFileEditors({window,report,onSaved}){
   if(!popup)throw Error('Allow pop-ups for this app to open the file editor.');
   const controller=new AbortController(),{signal}=controller;
   let port,ready=false,loaded=false,saving=false,name,revision,draftId,timeout,closedCheck;
+  let sessionKey=id??Symbol();
   const session={popup,finish};
-  sessions.set(id,session);
+  sessions.set(sessionKey,session);
 
   function finish(){
    if(signal.aborted)return;
@@ -41,7 +42,7 @@ export function createLocalFileEditors({window,report,onSaved}){
    window.clearTimeout(timeout);
    window.clearInterval(closedCheck);
    window.removeEventListener('message',bind);
-   if(sessions.get(id)===session)sessions.delete(id);
+   if(sessions.get(sessionKey)===session)sessions.delete(sessionKey);
    if(ready&&!popup.closed){
     // The editor drops its document and disables its close prompt before closing.
     port.postMessage({type:'lock'});
@@ -52,6 +53,14 @@ export function createLocalFileEditors({window,report,onSaved}){
   async function load(){
    let file;
    try{
+    if(newFile){
+     id=await store.add(newFile,signal);
+     signal.throwIfAborted();
+     sessions.delete(sessionKey);
+     sessionKey=id;
+     sessions.set(sessionKey,session);
+     onSaved();
+    }
     file=await store.openEditor(id,signal);
     if(signal.aborted||!window.vaultIsUnlocked?.())return;
     name=file.name;
@@ -62,7 +71,10 @@ export function createLocalFileEditors({window,report,onSaved}){
     loaded=true;
     port.postMessage({type:'document',name,text,draft,markdown:markdownExtension.test(name)});
    }catch(error){
-    if(!signal.aborted)port.postMessage({type:'error',message:error.message});
+    if(!signal.aborted){
+     port.postMessage({type:'error',message:error.message});
+     if(newFile)report(error.message);
+    }
    }finally{file?.plain.fill(0);file?.draft?.fill(0);}
   }
 
@@ -113,5 +125,11 @@ export function createLocalFileEditors({window,report,onSaved}){
   timeout=window.setTimeout(()=>{report('The file editor did not open.');finish();},8000);
   closedCheck=window.setInterval(()=>{if(popup.closed)finish();},500);
  }
- return {open,closeAll(){for(const session of sessions.values())session.finish();}};
+ return {
+  open,
+  // Open the popup on the form submit gesture, then create the file once its
+  // editor is ready. Blocked popups do not leave empty files behind.
+  create:(name,store)=>open(null,store,new File([],name,{type:'text/plain'})),
+  closeAll(){for(const session of sessions.values())session.finish();},
+ };
 }

@@ -18,7 +18,7 @@ function encoded(value,limit,label){
  return bytes;
 }
 function destination(service,space){
- if((service==='Gmail'||service==='Drive')&&space===service)return space;
+ if((service==='Gmail'||service==='Drive'||service==='Local files')&&space===service)return space;
  if(service==='Chat'&&typeof space==='string'&&/^spaces\/[A-Za-z0-9_-]+$/.test(space))return space;
  throw Error('Invalid review destination');
 }
@@ -96,7 +96,7 @@ export function createComposeReviews({certificateStore,identitySelection,now=()=
     // Ciphertext comes only from the fixed signing worker after its independent
     // signature verification and encryption. This layer validates framing and
     // current trust; it cannot prove plaintext equality without recipient keys.
-    const outgoing=item.material.service==='Drive'?{cipher}:item.material.service==='Gmail'?{raw:gmailEnvelope(item.account,item.contact.email,cipher)}:
+    const outgoing=item.material.service==='Drive'||item.material.service==='Local files'?{cipher}:item.material.service==='Gmail'?{raw:gmailEnvelope(item.account,item.contact.email,cipher)}:
      {space:item.space,cipher,certificate:item.material.senderCertificate};
     unchanged(generation);item.outgoing=outgoing;item.cipher=cipher;item.stage='ready';
     return {review:id,subject:item.material.subject,recipient:item.contact.email,fingerprint:item.contact.fingerprint,space:item.space,service:item.material.service,...(item.material.compatibilityWarnings?{compatibilityWarnings:item.material.compatibilityWarnings}:{}),

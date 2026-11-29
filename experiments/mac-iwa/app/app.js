@@ -16,6 +16,7 @@ let contacts=[],spaces=[],spaceNext='',pages=[''],page=0,next='',review=null,ope
 // Local encrypted email is staged only until the user selects its expected
 // trusted signer. It is never uploaded, cached, or treated as a provider ID.
 let localEncrypted=null;
+let localAttachments=[],localChoices=[],localPickerAbort=null,localPgpFile=null;
 const say=(text,error=false)=>{$('result').textContent=text;$('result').classList.toggle('error',error);};
 // UI locking is separate from the transport so one signing session can retain
 // the lock across WASM preparation, one card signature request, and finalization.
@@ -263,6 +264,7 @@ function serviceLabels(){
  for(const id of ['local-mail','local-mail-label','newer','older'])$(id).hidden=drive;
  $('clear-reader').textContent=drive?'Clear file':'Clear message';
  $('save-encrypted').hidden=!mail||isDrive();
+ $('compose-local-files').hidden=drive;
  $('send').hidden=isDrive();$('drive-upload').hidden=!isDrive();
  if(isDrive()){
   $('inbox-tab').textContent='Decrypted files';$('inbox-title').textContent='Decrypted Drive files';
@@ -286,6 +288,7 @@ function clearAccountSession(){
  // Drop only account-bound transient work: Google tokens, pending signatures,
  // decrypted readers and one-use send/export reviews. Never rewrite the vault.
  window.googleTransport?.clear();signingAbort?.abort();decryptionAbort?.abort();invalidateCertificateViews();
+ clearLocalFileSelection();
  accountReview=null;$('account-review-dialog').close();
  $('messages').replaceChildren();spaces=[];spaceNext='';options('space',[],s=>s.name,s=>s.title);
  pages=[''];page=0;next='';$('more-spaces').hidden=true;
@@ -366,7 +369,7 @@ async function bootstrap(){
  await refreshCertificates();
  const {initializeSsh}=await import('./ssh/ui.js');await initializeSsh({window,document}).refresh();
  const {initializeLocalFiles}=await import('./local-files/ui.js');
- const localFilesUi=initializeLocalFiles({window,document});
+ const localFilesUi=initializeLocalFiles({window,document,exportPgp:reviewLocalPgp,importPgp:reviewLocalPgpImport});
  const {initializeFileBackup}=await import('./local-files/backup-ui.js');
  initializeFileBackup({window,document,transport:driveTransport,connect:driveConnect,
   identities:()=>sendIdentities.filter(backupSigningIdentity).map(identity=>({id:identity.id,label:identityLabel(identity)})),
@@ -458,6 +461,7 @@ event('prepare',async()=>{
  // Snapshot editable fields before any asynchronous work. Changes typed while
  // the PIV PIN dialog is open cannot change what this operation signs.
  const mail=isMail(),space=$('space').value,senderChoice=$('send-identity').value;
+ const files=[...$('files').files],localFiles=isDrive()?[]:[...localAttachments];
  const compose={sender:ownEmail,recipient:recipient.email,subject:$('subject').value,
   body:$('body').value,html:$('formatted').checked?formatMessage($('body').value):''};
  operationBusy(true);let prepared=null;signingAbort=new AbortController();
@@ -471,19 +475,13 @@ event('prepare',async()=>{
   const compatibilityConfirmed=!warnings.length||window.confirm(warnings.join('\n\n')+'\n\nContinue with this compatibility profile?');
   if(!compatibilityConfirmed)throw Error('Compatibility signing/encryption cancelled before private operations.');
   await certificateStore.assertContact(selected);await assertSender();
-  compose.attachments=await attachmentData();
+  const {readAttachments}=await import('./local-files/attachments.js');
+  compose.attachments=await readAttachments(files,localFiles,window.localFiles,signingAbort.signal);
   // This metadata-only route does not receive MIME or prompt for a PIN.
   const material=await dispatchRequest(isDrive()?'chat-drive-prepare':mail?'chat-mail-prepare':'chat-prepare',{
    ...(!mail?{space}:{}),contact:recipient.id,subject:compose.subject,identity:senderChoice,compatibilityConfirmed});
   prepared=material.review;
-  const {signAndEncrypt}=await import('./signing-session.js');
-  const encrypted=await signAndEncrypt(material,compose,
-   async request=>{
-    await certificateStore.assertContact(selected);await assertSender();
-    const result=await identityRequest(sender)('chat-sign-digest',request,{signal:signingAbort.signal});
-    try{await assertSender();return result;}catch(error){if(result)delete result.companionShared;throw error;}
-   },
-   {createWorker:()=>new Worker(signingWorkerURL(),{type:'module'}),signal:signingAbort.signal});
+  const encrypted=await signBundle(material,compose,sender,selected,assertSender,signingAbort.signal);
   await assertSender();const r=await composeReviews.complete(material.review,encrypted.cipher);
   review=r.review;$('send-details').textContent='Send as: '+r.sender+' · '+custodyLabel(sender)+'\nSigning certificate: '+r.senderFingerprint+'\nSubject: '+r.subject+'\n'+(mail?'Service: ':'Chat conversation: ')+r.space+'\nRecipient: '+r.recipient+'\nFingerprint: '+r.fingerprint+(r.compatibilityWarnings?.length?'\n\n'+r.compatibilityWarnings.join('\n'):'');
   $('confirm-send').showModal();say(service()+' signature constructed and verified in WASM; encrypted message ready for review.');
@@ -509,7 +507,7 @@ event('save-encrypted',async()=>{
   say('Encrypted email exported locally; nothing sent. Prepare again before sending.');
  }finally{operationBusy(false);}
 });
-event('send',async()=>{const rid=review;review=null;$('confirm-send').close();if(!rid)throw Error('Prepare a new bundle first.');const r=await call(isMail()?'chat-mail-send':'chat-send',{review:rid,confirmed:true});say((isMail()?'Gmail message sent: ':'Chat message sent: ')+r.sent);$('subject').value='';$('body').value='';$('files').value='';$('file-list').textContent='';});
+event('send',async()=>{const rid=review;review=null;$('confirm-send').close();if(!rid)throw Error('Prepare a new bundle first.');const r=await call(isMail()?'chat-mail-send':'chat-send',{review:rid,confirmed:true});say((isMail()?'Gmail message sent: ':'Chat message sent: ')+r.sent);$('subject').value='';$('body').value='';$('files').value='';$('file-list').textContent='';clearLocalFileSelection();});
 event('cancel-open',clearPendingOpen);
 function cancelDecryptionChoice(){
  const pending=decryptionChoice;decryptionChoice=null;$('matched-identity').close();
@@ -547,7 +545,7 @@ async function decryptSelected(){
  // Capture a local envelope before clearing the pending dialog. A late lock,
  // tab change or trust update still changes readerGeneration and blocks both
  // PIN submission and display; no fallback to a remote message ID is allowed.
- const local=localEncrypted,name=openMessage,fromDrive=localEncrypted?.source==='Drive',generation=beginReading();$('read-certificates').replaceChildren();
+ const local=localEncrypted,name=openMessage,fromDrive=local?.source==='Drive',importFiles=local?.source==='Local files',generation=beginReading();$('read-certificates').replaceChildren();
  if(!local&&!name)throw Error('Open an encrypted message first.');
  const selectedService=local?'Gmail':service(),selectedContact=$('signer').value;
  const selected=await certificateStore.trustedContact(selectedContact);
@@ -570,13 +568,17 @@ async function decryptSelected(){
   verification:{material:await certificateStore.material(),expectedEmail:selected.email,
    expectedFingerprint:selected.fingerprint,recipient:recipient.email},
   gate:async()=>{await certificateStore.assertContact(selected);await identitySelection.assert(recipient);assertReading(generation);assertAccount(account);window.vaultGate?.();}});
- await certificateStore.assertContact(selected);await identitySelection.assert(recipient);assertReading(generation);assertAccount(account);window.vaultGate?.();
+ const guard=async()=>{await certificateStore.assertContact(selected);await identitySelection.assert(recipient);assertReading(generation);assertAccount(account);window.vaultGate?.();};
+ await guard();
  if(!r.verified)throw Error('Signature verification failed.');
  $('read-subject').textContent=r.subject;$('verified').classList.remove('error');
  $('verified').textContent='Encryption: Encrypted (decrypted) with '+custodyLabel(recipient)+' · Signature: Valid · Certificate trust: Trusted '+r.sender+'\n'+r.signatures[0].fingerprint+' · '+(r.signatures[0].algorithm||'')+(r.warning?'\n'+r.warning:'');
  $('read-body').textContent=r.text;$('toggle-html').hidden=!r.html;renderSafeHtml($('read-html'),r.html||'');
- $('read-html').hidden=true;$('read-body').hidden=false;renderFiles(r.attachments);$('reader').hidden=false;
- say((fromDrive?'Drive file':local?'Local email':selectedService)+' decryption and signature verification passed using IWA trust.');
+ $('read-html').hidden=true;$('read-body').hidden=false;
+ renderFiles(r.attachments,importFiles?guard:null);$('reader').hidden=false;
+ if(importFiles){
+  say(r.attachments.length?'Signature verified. Choose which attachments to encrypt and save in Local files.':'Signature verified. This bundle contains no importable attachments.');
+ }else say((fromDrive?'Drive file':local?'Local email':selectedService)+' decryption and signature verification passed using IWA trust.');
 }
 event('decrypt',decryptSelected);
 event('clear-reader',()=>{readerGeneration++;readerEvidence=null;clearPendingOpen();$('read-certificates').replaceChildren();$('reader').hidden=true;$('read-html').replaceChildren();$('read-files').replaceChildren();$('read-subject').textContent=$('read-body').textContent=$('verified').textContent='';});
@@ -636,15 +638,197 @@ event('test-export',()=>{
 });
 bootstrap().catch(e=>say(e.message,true));
 
-// Attachment bytes stay in browser memory and the signing worker. Only the
-// digest crosses Native Messaging; browser transport sends the final ciphertext.
-async function attachmentData(){const files=[...$('files').files];if(files.length>10||files.reduce((n,f)=>n+f.size,0)>131072)throw Error('Maximum 10 attachments and 128 KiB total.');const result=[];for(const f of files){let binary='';for(const b of new Uint8Array(await f.arrayBuffer()))binary+=String.fromCharCode(b);result.push({name:f.name,data:btoa(binary)});}return result;}
+async function signBundle(material,compose,sender,recipient,guard,signal){
+ const {signAndEncrypt}=await import('./signing-session.js');
+ return signAndEncrypt(material,compose,async request=>{
+  signal.throwIfAborted();
+  await certificateStore.assertContact(recipient);await guard();
+  signal.throwIfAborted();
+  const result=await identityRequest(sender)('chat-sign-digest',request,{signal});
+  try{await guard();signal.throwIfAborted();return result;}
+  catch(error){if(result)delete result.companionShared;throw error;}
+ },{createWorker:()=>new Worker(signingWorkerURL(),{type:'module'}),signal});
+}
+function closeLocalPicker(){
+ localPickerAbort?.abort();localPickerAbort=null;localChoices=[];
+ $('compose-local-dialog').close();
+ $('compose-local-picker').replaceChildren();
+ $('compose-local-status').textContent='';
+}
+function closeLocalPgp(){
+ localPgpFile=null;$('local-pgp-dialog').close();
+ $('local-pgp-filename').textContent='';
+ $('local-pgp-status').textContent='';$('local-pgp-auth').hidden=true;
+ $('local-pgp-signer').replaceChildren();$('local-pgp-recipient').replaceChildren();
+}
+function clearLocalFileSelection(){
+ closeLocalPicker();closeLocalPgp();localAttachments=[];
+ $('compose-local-attachments').replaceChildren();
+}
+function renderComposeLocalFiles(){
+ const list=$('compose-local-attachments');list.replaceChildren();
+ for(const file of localAttachments){
+  const row=document.createElement('li'),remove=document.createElement('button');
+  row.textContent=file.name+' · '+file.size.toLocaleString()+' bytes · Local files';
+  remove.textContent='Remove';remove.setAttribute('aria-label','Remove '+file.name);
+  remove.onclick=()=>{if(!busy){localAttachments=localAttachments.filter(item=>item.id!==file.id);renderComposeLocalFiles();}};
+  row.append(remove);list.append(row);
+ }
+}
+event('compose-local-files',async()=>{
+ if(busy||isDrive()||localPickerAbort)return;
+ driveVaultGate();
+ const controller=new AbortController(),{signal}=controller;
+ localPickerAbort=controller;
+ const status=$('compose-local-status');
+ $('compose-local-add').disabled=true;status.textContent='Loading Local files…';
+ $('compose-local-dialog').showModal();
+ try{
+  const {attachmentBytes}=await import('./local-files/attachments.js');
+  const files=await window.localFiles.list(signal);
+  signal.throwIfAborted();
+  localChoices=files.filter(file=>!file.unreadable&&file.size<=attachmentBytes&&file.name.length<=150&&
+   !localAttachments.some(selected=>selected.id===file.id));
+  options('compose-local-picker',localChoices,file=>file.id,file=>file.name+' · '+file.size.toLocaleString()+' bytes');
+  $('compose-local-picker').selectedIndex=-1;
+  $('compose-local-add').disabled=!localChoices.length;
+  status.textContent=localChoices.length?'':'No available Local files fit the attachment limit.';
+ }catch(error){if(!signal.aborted)status.textContent=error.message;}
+ finally{if(localPickerAbort===controller)localPickerAbort=null;}
+});
+event('compose-local-cancel',closeLocalPicker);
+$('compose-local-dialog').addEventListener('cancel',closeLocalPicker);
+event('compose-local-add',async()=>{
+ if(busy||isDrive())return;
+ driveVaultGate();
+ const choices=localChoices;
+ const ids=new Set([...$('compose-local-picker').selectedOptions].map(option=>option.value));
+ if(!ids.size){$('compose-local-status').textContent='Select at least one file.';return;}
+ const next=[...localAttachments,...choices.filter(file=>ids.has(file.id))];
+ const {checkAttachments}=await import('./local-files/attachments.js');
+ if(choices!==localChoices||busy||isDrive())return;
+ driveVaultGate();
+ try{checkAttachments([...$('files').files,...next]);}
+ catch(error){$('compose-local-status').textContent=error.message;return;}
+ localAttachments=next;closeLocalPicker();renderComposeLocalFiles();
+});
+function reviewLocalPgp(file){
+ try{
+  if(busy||localPgpFile)return;
+  driveVaultGate();assertAccount();
+  if(!sendIdentities.length||!contacts.length)throw Error('Set up a signing identity and a trusted recipient before exporting.');
+  localPgpFile=file;
+  $('local-pgp-filename').textContent=file.name+' · '+file.size.toLocaleString()+' bytes';
+  options('local-pgp-signer',[{id:''},...sendIdentities],item=>item.id,item=>item.id?identityLabel(item):'Choose a signing identity');
+  options('local-pgp-recipient',[{id:''},...contacts],item=>item.id,item=>item.id?contactLabel(item):'Choose a trusted recipient');
+  $('local-pgp-signer').value='';
+  $('local-pgp-recipient').value='';
+  $('local-pgp-dialog').showModal();
+ }catch(error){closeLocalPgp();say(error.message,true);}
+}
+event('local-pgp-cancel',closeLocalPgp);
+$('local-pgp-dialog').addEventListener('cancel',closeLocalPgp);
+event('local-pgp-connect',async()=>{
+ const file=localPgpFile;
+ if(!file||busy)return;
+ try{await driveConnect($('local-pgp-auth'));if(file===localPgpFile)$('local-pgp-status').textContent='Google Drive connected.';}
+ catch(error){if(file===localPgpFile)$('local-pgp-status').textContent=error.message;}
+});
+async function exportLocalPgp(toDrive){
+ if(busy||!localPgpFile)return;
+ driveVaultGate();
+ const file=localPgpFile,signerId=$('local-pgp-signer').value,recipientId=$('local-pgp-recipient').value;
+ if(!signerId||!recipientId){$('local-pgp-status').textContent='Choose a signing identity and trusted recipient.';return;}
+ const account=accountSnapshot;assertAccount(account);
+ // Check Drive before signing. The Mac path has no dependency on Drive or OAuth.
+ let drive;
+ if(toDrive){
+  try{drive=await driveTransport();drive.assertConnected();}
+  catch(error){if(file===localPgpFile)$('local-pgp-status').textContent=error.message;return;}
+  if(busy||file!==localPgpFile||signerId!==$('local-pgp-signer').value||recipientId!==$('local-pgp-recipient').value)return;
+  assertAccount(account);
+ }
+ closeLocalPgp();operationBusy(true);
+ const controller=new AbortController(),{signal}=controller;signingAbort=controller;
+ let prepared;
+ try{
+  const {checkAttachments,readAttachments}=await import('./local-files/attachments.js');
+  checkAttachments([file]);
+  const signer=await identitySelection.get(signerId,account.email);
+  const recipient=await certificateStore.trustedContact(recipientId);
+  const guard=async()=>{signal.throwIfAborted();driveVaultGate();assertAccount(account);await identitySelection.assert(signer);signal.throwIfAborted();assertAccount(account);};
+  await guard();
+  const warnings=compatibilityWarnings(signer,recipient);
+  if(warnings.length&&!window.confirm(warnings.join('\n\n')+'\n\nContinue with this compatibility profile?'))return;
+  const subject='File: '+file.name;
+  const own=await identityRequest(signer)('chat-selected-signing-material',{identity:identitySelection.nativeBinding(signer)},{signal});
+  await guard();
+  const material=await composeReviews.prepare(own,recipient,{account:account.email,subject,service:'Local files',space:'Local files',identity:signer,compatibilityConfirmed:true});
+  prepared=material.review;
+  const attachments=await readAttachments([],[file],window.localFiles,signal);
+  const encrypted=await signBundle(material,{
+   sender:account.email,recipient:recipient.email,subject,body:'The requested file is attached.',attachments,
+  },signer,recipient,guard,signal);
+  await guard();
+  await composeReviews.complete(prepared,encrypted.cipher);
+  const output=await composeReviews.exportPgp(prepared,account.email,true);
+  signal.throwIfAborted();driveVaultGate();assertAccount(account);
+  if(drive){
+   const saved=await drive.upload(output.cipher,signal);
+   signal.throwIfAborted();
+   say('Signed and encrypted file uploaded to Google Drive: '+saved.name);
+  }else{
+   const {bytes64}=await import('./message-mime.js');
+   signal.throwIfAborted();driveVaultGate();assertAccount(account);
+   const url=URL.createObjectURL(new Blob([bytes64(output.cipher)],{type:'application/pgp-encrypted'}));
+   const link=document.createElement('a');
+   link.href=url;link.download=file.name+'.pgp';link.click();
+   setTimeout(()=>URL.revokeObjectURL(url),1000);
+   say('Signed and encrypted file exported locally.');
+  }
+ }finally{
+  if(prepared)composeReviews.cancel(prepared);
+  signingAbort=null;operationBusy(false);
+ }
+}
+event('local-pgp-export',()=>exportLocalPgp(false));
+event('local-pgp-drive',()=>exportLocalPgp(true));
 $('files').addEventListener('change',()=>{$('file-list').textContent=[...$('files').files].map(f=>f.name+' ('+f.size+' bytes)').join(' · ');});
 for(const [id,prefix,suffix] of [['bold','**','**'],['italic','*','*'],['heading','# ',''],['list','- ','']])event(id,()=>{const e=$('body'),a=e.selectionStart,b=e.selectionEnd;e.setRangeText(prefix+e.value.slice(a,b)+suffix,a,b,'select');e.focus();});
 event('toggle-html',()=>{const show=$('read-html').hidden;$('read-html').hidden=!show;$('read-body').hidden=show;});
-function renderFiles(files){$('read-files').replaceChildren();for(const f of files){const b=document.createElement('button');b.textContent='Save '+f.name+' ('+f.size+' bytes)';b.addEventListener('click',()=>{const bytes=Uint8Array.from(atob(f.data),c=>c.charCodeAt(0)),url=URL.createObjectURL(new Blob([bytes],{type:'application/octet-stream'})),a=document.createElement('a');a.href=url;a.download=f.name.replace(/[\\/\x00-\x1f]/g,'_');a.click();setTimeout(()=>URL.revokeObjectURL(url),1000);});$('read-files').append(b);}}
+function renderFiles(files,guard){
+ $('read-files').replaceChildren();
+ for(const f of files){
+  const button=document.createElement('button');
+  button.textContent=(guard?'Save to Local files: ':'Save ')+f.name+' ('+f.size+' bytes)';
+  button.addEventListener('click',async()=>{
+   if(guard){
+    if(busy||button.disabled)return;
+    operationBusy(true);
+    const controller=new AbortController();decryptionAbort=controller;
+    let bytes;
+    try{
+     const {bytes64}=await import('./message-mime.js');
+     await guard();
+     controller.signal.throwIfAborted();
+     bytes=bytes64(f.data);
+     await window.localFiles.add(new File([bytes],f.name),controller.signal);
+     await guard();
+     button.remove();
+     say('Verified attachment encrypted and saved in Local files.');
+    }catch(error){if(!controller.signal.aborted)say(error.message,true);}
+    finally{bytes?.fill(0);decryptionAbort=null;operationBusy(false);}
+    return;
+   }
+   const bytes=Uint8Array.from(atob(f.data),c=>c.charCodeAt(0));
+   const url=URL.createObjectURL(new Blob([bytes],{type:'application/octet-stream'})),a=document.createElement('a');
+   a.href=url;a.download=f.name.replace(/[\\/\x00-\x1f]/g,'_');a.click();setTimeout(()=>URL.revokeObjectURL(url),1000);
+  });
+  $('read-files').append(button);
+ }
+}
 
-$('transport').addEventListener('change',()=>{if(busy)return;readerGeneration++;composeReviews?.clear();readerEvidence=null;review=null;clearPendingOpen();$('messages').replaceChildren();$('reader').hidden=true;pages=[''];page=0;next='';serviceLabels();$('google-auth').hidden=true;say('Connect '+service()+' or sign in to authorize access.');});
+$('transport').addEventListener('change',()=>{if(busy)return;if(isDrive())clearLocalFileSelection();readerGeneration++;composeReviews?.clear();readerEvidence=null;review=null;clearPendingOpen();$('messages').replaceChildren();$('reader').hidden=true;pages=[''];page=0;next='';serviceLabels();$('google-auth').hidden=true;say('Connect '+service()+' or sign in to authorize access.');});
 
 async function readLocalFile(file){
  if(busy)throw Error('An operation is already running.');
@@ -667,18 +851,34 @@ async function readLocalFile(file){
  showOrdinary(r,null);say('Local copy verified with baseline WASM; no upload, certificate save or trust change.');
 }
 $('local-mail').addEventListener('change',async()=>{try{await readLocalFile($('local-mail').files[0]);}catch(e){say(e.message,true);}finally{$('local-mail').value='';}});
+async function reviewLocalPgpImport(file){
+ if(busy)throw Error('An operation is already running.');
+ driveVaultGate();const account=accountSnapshot;assertAccount(account);
+ if(!contacts.length)throw Error('Import and trust the expected signer certificate first.');
+ const generation=beginReading();
+ const {b64,LIMIT}=await import('./message-mime.js');
+ if(!/\.pgp$/i.test(file.name)||!file.size||file.size>LIMIT)throw Error('Choose a signed and encrypted .pgp bundle up to 256 KiB.');
+ const cipher=b64(new Uint8Array(await file.arrayBuffer()));
+ assertReading(generation);assertAccount(account);driveVaultGate();
+ tab('inbox');
+ localEncrypted={encrypted:true,cipher,source:'Local files'};
+ $('open-title').textContent='Decrypt and verify OpenPGP for Local files';
+ $('open-help').textContent='Choose the expected trusted signer. After verification, you can encrypt and save individual attachments in Local files.';
+ $('decrypt').textContent='Decrypt and verify';$('open').showModal();
+}
 
 // Browser-staged ciphertext and captured verification evidence are transient.
 // Lock/exit cannot leave an actionable send ticket or a stale trust dialog.
 window.addEventListener('iwa-vault-locked',()=>{
  clearDrive();signingAbort?.abort();decryptionAbort?.abort();invalidateCertificateViews();identityListGeneration++;
+ clearLocalFileSelection();
  // Hide software choices synchronously. A delayed older inventory read cannot
  // repopulate them after locking, even if its public validation was in flight.
  sendIdentities=sendIdentities.filter(c=>c.provider!=='software');options('send-identity',sendIdentities,c=>c.id,identityLabel);updateIdentityHelp();
  refreshSendIdentities().catch(e=>say(e.message,true));
 });
 for(const event of ['iwa-vault-unlocked','iwa-software-identities-changed'])window.addEventListener(event,()=>{invalidateCertificateViews();refreshSendIdentities().catch(e=>say(e.message,true));});
-window.addEventListener('pagehide',()=>{clearDrive();softwareTestAbort?.abort();hardwareTestAbort?.abort();readerGeneration++;signingAbort?.abort();decryptionAbort?.abort();composeReviews?.clear();readerEvidence=null;clearPendingOpen();certificateUpdates?.close();ownIdentityUpdates?.close();});
+window.addEventListener('pagehide',()=>{clearDrive();softwareTestAbort?.abort();hardwareTestAbort?.abort();readerGeneration++;signingAbort?.abort();decryptionAbort?.abort();composeReviews?.clear();readerEvidence=null;clearPendingOpen();clearLocalFileSelection();certificateUpdates?.close();ownIdentityUpdates?.close();});
 
 // Drive is a separate, least-privilege session. It does not reuse Gmail/Chat
 // bearer tokens or persist OAuth material. The public review is consumed before

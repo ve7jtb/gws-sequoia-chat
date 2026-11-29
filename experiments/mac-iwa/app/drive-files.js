@@ -21,8 +21,11 @@ export function createDriveFiles({fetcher=fetch,clock=()=>Date.now(),gate=()=>{}
  let token='',expires=0,epoch=0;const active=new Set();
  function clear(){epoch++;token='';expires=0;for(const c of active)c.abort();active.clear();}
  function connect(session){clear();gate();if(!session?.scope?.split(' ').includes(DRIVE_SCOPE)||typeof session.token!=='string'||!session.token||!Number.isFinite(session.expiresIn)||session.expiresIn<=0)throw Error('drive.file permission required');token=session.token;expires=clock()+session.expiresIn*1000;}
- async function request(path,{json=true,limit=LIMIT,location=false,signal,...options}={}){
+ function assertConnected(){
   gate();if(!token||clock()>=expires){clear();throw Error('Connect Google Drive first');}
+ }
+ async function request(path,{json=true,limit=LIMIT,location=false,signal,...options}={}){
+  assertConnected();
   signal?.throwIfAborted();
   const generation=epoch,controller=new AbortController();active.add(controller);
   const abort=()=>controller.abort();
@@ -83,7 +86,7 @@ export function createDriveFiles({fetcher=fetch,clock=()=>Date.now(),gate=()=>{}
   id(meta.parents[0]);
   return meta;
  }
- return {connect,clear,
+ return {connect,clear,assertConnected,
   async listFileBackups(page='',signal){
    if(typeof page!=='string'||page.length>4096)throw Error('Invalid Drive page token.');
    const q=new URLSearchParams({q:"trashed=false and appProperties has { key='"+indexTag+"' and value='1' }",fields:'files(id,modifiedTime),nextPageToken',pageSize:'100',pageToken:page,orderBy:'modifiedTime desc'});
@@ -122,13 +125,13 @@ export function createDriveFiles({fetcher=fetch,clock=()=>Date.now(),gate=()=>{}
    const q=new URLSearchParams({q:"trashed=false and appProperties has { key='sequoiaOpenPgp' and value='1' }",fields:'files(id,name,modifiedTime,size),nextPageToken',pageSize:'100',pageToken:page,orderBy:'modifiedTime desc'});
    return request('/drive/v3/files?'+q);
   },
-  async upload(cipher){
+  async upload(cipher,signal){
    const raw=encryptedPacket(cipher),boundary='sequoia_'+crypto.randomUUID();
    // Neutral names keep original attachment names and the protected subject
    // inside encryption. Create only: existing files/sharing are never modified.
    const metadata={name:'encrypted-'+crypto.randomUUID()+'.pgp',mimeType:'application/pgp-encrypted',appProperties:{sequoiaOpenPgp:'1'}};
    const body=new Blob(['--'+boundary+'\r\nContent-Type: application/json; charset=UTF-8\r\n\r\n'+JSON.stringify(metadata)+'\r\n--'+boundary+'\r\nContent-Type: application/pgp-encrypted\r\n\r\n',raw,'\r\n--'+boundary+'--\r\n']);
-   return request('/upload/drive/v3/files?uploadType=multipart&fields=id,name',{method:'POST',headers:{'Content-Type':'multipart/related; boundary='+boundary},body});
+   return request('/upload/drive/v3/files?uploadType=multipart&fields=id,name',{method:'POST',headers:{'Content-Type':'multipart/related; boundary='+boundary},body,signal});
   },
   async download(file){
    // Check the marker before downloading. A local file ID alone cannot cause

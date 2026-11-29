@@ -86,6 +86,7 @@ export function createLocalFileStore(access,{storage=createLocalFileStorage(),op
     // A Blob keeps the encrypted contents lazy when reading the file list.
     await storage.add({...sealed,fileBox:new Blob([sealed.fileBox])},signal);
     await check();
+    return sealed.id;
    }finally{
     // The browser worker may already own the transferred buffer.
     if(plain.byteLength)plain.fill(0);

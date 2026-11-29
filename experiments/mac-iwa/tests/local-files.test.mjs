@@ -13,7 +13,7 @@ const operate=(op,input)=>operateLocalFile(wasm,op,input);
 test('Local files shows the monitored unlock key and clears it on lock',()=>{
  const nodes=new Map();
  const document={getElementById(id){
-  if(!nodes.has(id))nodes.set(id,{replaceChildren(){}});
+  if(!nodes.has(id))nodes.set(id,{replaceChildren(){},reset(){}});
   return nodes.get(id);
  }};
  const window=new EventTarget();
@@ -108,7 +108,11 @@ test('file key survives vault restore, with ciphertext scoped to the original va
  const store=service(),file=new File(['synthetic local content'],'fixture-secret-name.txt');
  assert.deepEqual(await store.list(),[]);
  await store.add(file);
- await store.add(new File([],'empty.bin'));
+ const emptyId=await store.add(new File([],'empty.md',{type:'text/plain'}));
+ const empty=await store.openEditor(emptyId);
+ assert.equal(empty.name,'empty.md');
+ assert.equal(empty.plain.length,0);
+ assert.equal(empty.draft,null);
  assert.equal(vault.data.items.length,1);
  const backup=structuredClone(vault.record);
  assert(!JSON.stringify(backup).includes(vault.data.items[0].seed));
@@ -156,10 +160,9 @@ test('file key survives vault restore, with ciphertext scoped to the original va
  assert.equal(decode((await restored.open(id)).plain),updated);
  await assert.rejects(restored.saveDraft(id,encode('stale editor'),editor.revision,null),/Draft changed/);
  await assert.rejects(restored.replace(id,editor.name,encode('stale save'),editor.revision),/Draft changed/);
- const otherId=known.find(row=>row.name==='empty.bin').id;
- const otherRow=await storage.read(backup.id,otherId);
+ const otherRow=await storage.read(backup.id,emptyId);
  otherRow.draft=row.draft;
- await assert.rejects(restored.openEditor(otherId),/does not match this file/);
+ await assert.rejects(restored.openEditor(emptyId),/does not match this file/);
  delete otherRow.draft;
  vault.lock();
  await assert.rejects(restored.openEditor(id),/Unlock/);
