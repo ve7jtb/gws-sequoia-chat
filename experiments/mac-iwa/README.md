@@ -3339,6 +3339,12 @@ The post-retest read-only audit exactly matched the saved baseline across
 all 24 PIV slots, including public keys, PIN and touch policies, and PIN
 retry counts. Recorded FIDO settings and credential capacity also matched.
 
+#### macOS single Google sign-in (0.20.88 Testing)
+
+With the vault unlocked, one Google sign-in connected Mail, Chat and Drive to the same account. The Mac IWA loaded the Gmail inbox, listed Chat conversations and listed app-created encrypted files in Drive. Switching between the three modules required no additional Google login.
+
+[Signed 0.20.88 Testing release](https://github.com/ve7jtb/gws-sequoia-chat/releases/tag/iwa-v0.20.88)
+
 #### macOS Chat conversation names (0.20.90 Testing)
 
 After approval of the read-only Google Chat membership permission, the conversation picker showed **Claudia Aravena**. Selecting that entry and switching to Compose displayed **“Chat conversation: Claudia Aravena.”** Both names appeared before the conversation was opened. The test did not load or send any messages.
