@@ -1,5 +1,12 @@
 # gws + Sequoia Mail & Chat
 
+**IWA 0.20.78 passed the alternate PIV auto-lock test on macOS Chromium.**
+Local files showed **SN# 41088008**, the key that unlocked the vault.
+Removing **SN# 41088108** left the vault open. Removing SN# 41088008
+triggered auto-lock. SN# 41088108 remained the default, and macOS blocked
+the independent post-test hardware audit.
+[Mac test results](experiments/mac-iwa/README.md#macos-alternate-piv-auto-lock-02078-testing)
+
 **IWA 0.20.53 passed backup-first Level 3 provisioning and on-key restore**
 on YubiKey SN# 41088108. The IWA issued and verified the S/MIME and experimental
 NIST v6 certificates in software without a PIN or touch, then imported ten keys

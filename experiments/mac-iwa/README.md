@@ -3071,6 +3071,23 @@ and PIN retry counts. The stable FIDO settings covered by the audit also
 matched.
 [Signed 0.20.76 Testing release](https://github.com/ve7jtb/gws-sequoia-chat/releases/tag/iwa-v0.20.76)
 
+#### macOS alternate PIV auto-lock (0.20.78 Testing)
+
+After restarting Chromium IWA Lab, Sequoia Chat Lab accepted
+**SN# 41088008** as the alternate PIV key over Web Smart Card with SCP11b
+required. Local files showed SN# 41088008 as the key monitored for auto-lock.
+
+With SN# 41088008 attached, removing the default **SN# 41088108** left
+Local files visible past the 35-second check. After reconnecting SN# 41088108,
+removing SN# 41088008 returned the app to the login screen. The app reported
+that it could not verify SN# 41088008 over SCP11b for 30 seconds. The login
+screen still selected SN# 41088108 as the default.
+
+The test made no changes to the YubiKey keys or policies. macOS denied HID
+access during the independent post-test hardware audit, so a before-and-after
+policy comparison could not be completed.
+[Signed 0.20.78 Testing release](https://github.com/ve7jtb/gws-sequoia-chat/releases/tag/iwa-v0.20.78)
+
 #### Chromebook Google Drive restore with hybrid PIV (0.20.68 Testing)
 
 The Chromebook restored the complete encrypted Google Drive backup over Web
