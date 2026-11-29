@@ -115,8 +115,17 @@ function versionRank(identity){return ({6:0,5:1,4:2})[identity.version||6]??3;}
 function contactLabel(contact){return contact.email+' · v'+(contact.version||6)+' · '+(contact.pqEncryption===false?'classical encryption':'hybrid encryption')+' · '+contact.fingerprint.slice(-12);}
 // Certificate bytes and trust decisions stay within the signed IWA origin.
 // Legacy operation names below are UI aliases, not native capabilities.
+const accountSetupMessage='Enter your Google account email in Settings → Account, review it, then choose Sign in to Google.';
+function openAccountSetup(){
+ tab('account-settings');
+ $('account-email').focus();
+}
 function assertAccount(snapshot=accountSnapshot){
- if(!accountSettings||!snapshot)throw Error('Configure your Google account in Account first.');
+ if(!accountSettings)throw Error('Account settings are still loading.');
+ if(!snapshot){
+  openAccountSetup();
+  throw Error(accountSetupMessage);
+ }
  if(snapshot.email!==ownEmail)throw Error('Account settings changed; review the account and sign in again.');
  return accountSettings.assert(snapshot);
 }
@@ -308,12 +317,18 @@ window.addEventListener('iwa-google-account',event=>{
  $('service-lead').textContent=account?'Mail, Chat and Drive connected as '+account:'One sign-in for Mail, Chat and Drive.';
  if(!account)clearDrive();
 });
-window.addEventListener('iwa-workspace-home',()=>tab('home'));
+function showWorkspaceHome(){
+ tab('home');
+ if(!window.vaultIsUnlocked?.()||connectedGoogleAccount){say('');return;}
+ say(ownEmail?'Vault unlocked. Sign in to Google to open Mail, Chat and Drive.':accountSetupMessage);
+}
+window.addEventListener('iwa-workspace-home',showWorkspaceHome);
 $('files-on-device').onclick=()=>$('local-files-tab').click();
 $('files-on-drive').onclick=()=>document.querySelector('[data-service="drive"]').click();
 $('settings-nav').onclick=()=>tab('account-settings');
 document.querySelectorAll('[data-service]').forEach(button=>button.onclick=()=>{
  if(busy)return;
+ if(!ownEmail){openAccountSetup();say(accountSetupMessage);return;}
  if($('transport').value!==button.dataset.service){
   $('transport').value=button.dataset.service;
   $('transport').dispatchEvent(new Event('change'));
@@ -339,7 +354,7 @@ async function refreshAccount(){
  ownEmail='';accountSnapshot=null;
  try{accountSnapshot=accountSettings.read();ownEmail=accountSnapshot?.email||'';}
  finally{
-  $('account').textContent=ownEmail?'Google account: '+ownEmail+' · saved in this IWA':'No Google account configured. Open Account to set it up.';
+  $('account').textContent=ownEmail?'Google account: '+ownEmail+' · saved in this IWA':'No Google account configured.';
   $('account-email').value=ownEmail;
   $('account-current').textContent=ownEmail?'Configured account: '+ownEmail:'No public account setting saved.';
   await refreshSendIdentities();
@@ -358,7 +373,7 @@ event('account-save',async()=>{
  if(busy)throw Error('Finish the current operation first.');
  if(!accountReview||!$('account-review-confirmed').checked)throw Error('Review and confirm the account email first.');
  const selected=accountReview;accountSettings.save(selected.email,selected.expected,true);
- clearAccountSession();await refreshAccount();say('Account saved in this IWA. Unlock the vault and sign in to Google.');
+ clearAccountSession();await refreshAccount();say('Account saved. Choose Sign in to Google.');
 });
 event('account-forget',async()=>{
  if(busy)throw Error('Finish the current operation first.');
@@ -419,7 +434,7 @@ async function bootstrap(){
  });
  window.fileBackupPivCertificate=fileBackupPivCertificate;
  await refreshAccount();await softwareUi.refresh();
- say(ownEmail?'Ready. Local certificates and account settings are available; unlock the vault and sign in to Google.':'Ready. Configure your Google account in Account. Contacts, saved identities and the existing vault are available.');tab('home');
+ showWorkspaceHome();
 }
 async function loadSpaces(token=''){if(isDrive()){tab('drive-files');return driveList();}if(isMail()){const a=await call('chat-mail-connect');say('Gmail connected: '+a.account);pages=[''];page=0;await messages();return;}const r=await call('chat-spaces',{page:token});spaces=token?[...spaces,...r.spaces]:r.spaces;spaceNext=r.next;options('space',spaces,s=>s.name,s=>s.title);$('more-spaces').hidden=!spaceNext;say('Chat connected. Select a conversation to read messages.');}
 async function messages(token=''){if(isDrive()){tab('drive-files');return driveList();}const r=await call(isMail()?'chat-mail-list':'chat-messages',isMail()?{page:token,query:$('mail-query').value}:{space:$('space').value,page:token});next=r.next;$('messages').replaceChildren();for(const m of r.messages){const b=document.createElement('button');b.textContent=(m.encrypted?'🔒 Encrypted bundle · ':'')+m.time+'\n'+m.text;b.addEventListener('click',()=>{if(isMail()&&!m.encrypted){readOrdinary(m.name).catch(e=>say(e.message,true));return;}if(!m.encrypted){say('This is a Google Chat text/certificate message, not an encrypted bundle.');return;}if(!contacts.length&&!sendIdentities.length){say('Import and trust the sender’s certificate first.',true);tab('contacts');return;}openRemoteMessage(m.name);});$('messages').append(b);}$('newer').disabled=page===0;$('older').disabled=!next;say(service()+' messages loaded. Encrypted content is decrypted only when opened.');}
@@ -485,7 +500,7 @@ function showOrdinary(r,message){
  say('Gmail message opened — not encrypted; signature: '+r.signatureStatus+'; certificate trust: '+r.certificateTrust+'.');
 }
 event('login',async()=>{
- if(!ownEmail){tab('account-settings');say('Configure your Google account email, then choose Sign in to Google.');return;}
+ if(!ownEmail){openAccountSetup();say(accountSetupMessage);return;}
  const snapshot=accountSnapshot;assertAccount(snapshot);
  await window.googleTransport.login(snapshot.email);assertAccount(snapshot);
  say('Signed in to Google as '+snapshot.email+'. Mail, Chat and Drive are ready.');

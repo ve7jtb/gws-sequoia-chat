@@ -21,7 +21,7 @@ function application(savedEmail){
  if(savedEmail)settings.save(savedEmail,null,true);
  const nodes=new Map(),events=new Map(),native=[],network=[],profiles=[],dispatched=[];let clears=0,reviewClears=0,certificateReads=0;
  function element(){return {hidden:true,value:'',textContent:'',checked:false,options:[],selectedOptions:[],files:[],listeners:new Map(),
-  classList:{toggle(){},remove(){}},addEventListener(name,fn){this.listeners.set(name,fn);},replaceChildren(){this.options=[];this.value='';},
+  focus(){this.focused=true;},classList:{toggle(){},remove(){}},addEventListener(name,fn){this.listeners.set(name,fn);},replaceChildren(){this.options=[];this.value='';},
   append(child){this.options.push(child);if(this.options.length===1)this.value=child.value;},close(){this.open=false;},showModal(){this.open=true;}};}
  const node=id=>{if(!nodes.has(id)){const e=element();if(id==='transport')e.value='mail';nodes.set(id,e);}return nodes.get(id);};
  const services=['mail','chat','drive'].map(service=>Object.assign(node(service+'-nav'),{dataset:{service}}));
@@ -76,7 +76,17 @@ test('empty and saved IWA settings both start without native or Google calls',as
   assert.equal(a.native.length,0);assert.equal(a.network.length,0);assert.equal(a.certificateReads(),1);
   assert.match(a.node('account').textContent,email?/sender@example.invalid/:/No Google account/);
   await a.context.refreshCertificates();assert.equal(a.native.length,0);
-  if(!email){await a.click('login');assert.match(a.node('result').textContent,/Configure/);assert.equal(a.profiles.length,0);}
+  if(!email){
+   for(const open of [()=>a.click('login'),...['mail','chat','drive'].map(name=>()=>a.node(name+'-nav').onclick())]){
+    a.context.tab('home');a.node('account-email').focused=false;
+    await open();
+    assert.match(a.node('result').textContent,/Settings → Account/);
+    assert.equal(a.node('account-settings').hidden,false);
+    assert.equal(a.node('settings-nav-items').hidden,false);
+    assert.equal(a.node('account-email').focused,true);
+   }
+   assert.equal(a.profiles.length,0);
+  }
  }
 });
 test('ordinary Gmail and Chat operations use browser transport with the IWA account and no helper',async()=>{
@@ -361,4 +371,12 @@ test('unlocked workspace opens at home and scopes service actions and settings t
  assert.equal(a.node('account-settings').hidden,false);
  assert.equal(a.node('file-locations').hidden,true);
  assert.deepEqual(a.network,[]);
+});
+
+test('home reflects an unlocked vault when startup finished before the unlock',async()=>{
+ const a=application('sender@example.invalid');
+ await a.start();
+ a.context.window.vaultIsUnlocked=()=>true;
+ a.context.window.dispatchEvent(new Event('iwa-workspace-home'));
+ assert.equal(a.node('result').textContent,'Vault unlocked. Sign in to Google to open Mail, Chat and Drive.');
 });

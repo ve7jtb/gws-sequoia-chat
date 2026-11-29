@@ -3366,3 +3366,9 @@ indicates a security refusal and does not uniquely identify a touch timeout.
 The post-retest read-only audit exactly matched the saved baseline across
 all 24 PIV slots, including public keys, PIN and touch policies, and PIN
 retry counts. Recorded FIDO settings and credential capacity also matched.
+
+#### macOS single Google sign-in (0.20.88 Testing)
+
+With the vault unlocked, one Google sign-in connected Mail, Chat and Drive to the same account. The Mac IWA loaded the Gmail inbox, listed Chat conversations and listed app-created encrypted files in Drive. Switching between the three modules required no additional Google login.
+
+[Signed 0.20.88 Testing release](https://github.com/ve7jtb/gws-sequoia-chat/releases/tag/iwa-v0.20.88)
