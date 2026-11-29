@@ -59,7 +59,7 @@ export function createComposeReviews({certificateStore,identitySelection,now=()=
   return structuredClone(pgpOnly?{cipher:item.cipher}:item.outgoing);
  }
  return {
-  async prepare(nativeMaterial,contact,{account,subject,service,space,identity,compatibilityConfirmed=false}){
+  async prepare(nativeMaterial,contact,{account,subject,service,space,identity,encryptToSelf=true,compatibilityConfirmed=false}){
    const generation=current();mailbox(account);mailbox(contact?.email);destination(service,space);
    if(typeof subject!=='string'||!subject||subject.length>500||/[\x00-\x1f\x7f]/.test(subject))throw Error('Invalid subject');
    if(!nativeMaterial||! /^[a-f0-9]{48}$/.test(nativeMaterial.review)||!fingerprint(nativeMaterial.signingFingerprint)||nativeMaterial.senderEmail!==account)throw Error('Configured signing identity mismatch');
@@ -73,6 +73,8 @@ export function createComposeReviews({certificateStore,identitySelection,now=()=
    const compatibilityWarnings=[];
    if(identity?.pqSigning===false)compatibilityWarnings.push('This compatibility certificate uses a classical signature; it is not post-quantum resistant.');
    if(contact?.pqEncryption===false)compatibilityWarnings.push('The recipient has only classical encryption in this certificate; confidentiality is not post-quantum resistant.');
+   if(typeof encryptToSelf!=='boolean')throw Error('Invalid sender copy setting');
+   if(encryptToSelf&&identity?.pqEncryption===false&&nativeMaterial.senderCertificate!==contact.certificate)compatibilityWarnings.push('The sender copy uses classical encryption. The whole message loses post-quantum confidentiality.');
    if(compatibilityWarnings.length&&compatibilityConfirmed!==true)throw Error('Confirm the classical compatibility warning before signing.');
    const snapshot=structuredClone(contact);
    await certificateStore.assertContact(snapshot);unchanged(generation);
@@ -83,7 +85,7 @@ export function createComposeReviews({certificateStore,identitySelection,now=()=
    if(pending.has(nativeMaterial.review)||pending.size>=4)throw Error('Compose review already exists or limit reached');
    const material={review:nativeMaterial.review,senderCertificate:nativeMaterial.senderCertificate,senderEmail:account,
     signingFingerprint:nativeMaterial.signingFingerprint,recipientCertificate:snapshot.certificate,
-    recipientEmail:snapshot.email,recipientFingerprint:snapshot.fingerprint,subject,service,...(identity?.provider==='software'?{softwareProfile:identity.profile}:identity?{hardwareProfile:identity.profile}:{}),...(compatibilityWarnings.length?{compatibilityWarnings}:{})};
+    recipientEmail:snapshot.email,recipientFingerprint:snapshot.fingerprint,subject,service,encryptToSelf,...(identity?.provider==='software'?{softwareProfile:identity.profile}:identity?{hardwareProfile:identity.profile}:{}),...(compatibilityWarnings.length?{compatibilityWarnings}:{})};
    pending.set(material.review,{created:now(),stage:'prepared',material:structuredClone(material),contact:snapshot,space,account,identity:identity?structuredClone(identity):null});
    return material;
   },
@@ -99,7 +101,7 @@ export function createComposeReviews({certificateStore,identitySelection,now=()=
     const outgoing=item.material.service==='Drive'||item.material.service==='Local files'?{cipher}:item.material.service==='Gmail'?{raw:gmailEnvelope(item.account,item.contact.email,cipher)}:
      {space:item.space,cipher,certificate:item.material.senderCertificate};
     unchanged(generation);item.outgoing=outgoing;item.cipher=cipher;item.stage='ready';
-    return {review:id,subject:item.material.subject,recipient:item.contact.email,fingerprint:item.contact.fingerprint,space:item.space,service:item.material.service,...(item.material.compatibilityWarnings?{compatibilityWarnings:item.material.compatibilityWarnings}:{}),
+    return {review:id,subject:item.material.subject,recipient:item.contact.email,fingerprint:item.contact.fingerprint,space:item.space,service:item.material.service,encryptToSelf:item.material.encryptToSelf,...(item.material.compatibilityWarnings?{compatibilityWarnings:item.material.compatibilityWarnings}:{}),
      ...(item.identity?{sender:item.identity.email,serial:item.identity.serial,senderFingerprint:item.identity.fingerprint}:{})};
    }catch(error){pending.delete(id);throw error;}
   },

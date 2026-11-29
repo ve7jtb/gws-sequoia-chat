@@ -52,8 +52,8 @@ self.onmessage = async ({data}) => {
         result = {secret: value.secret}; delete value.secret; delete opened.raw;
       } else {
         if (!verification) throw Error('Missing verification policy');
-        const {material, expectedEmail, expectedFingerprint, recipient} = verification;
-        result = await readMessage({...opened, expectedEmail, expectedFingerprint, recipient}, material,
+        const {material, expectedEmail, expectedFingerprint, recipient, ownCopy} = verification;
+        result = await readMessage({...opened, expectedEmail, expectedFingerprint, recipient, ownCopy}, material,
           request => JSON.parse(verify_detached(JSON.stringify(request))));
       }
       phase = 'done'; verification = vault = certificate = componentRequest = undefined;

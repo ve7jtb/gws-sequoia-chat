@@ -56,7 +56,7 @@ export function createTransport(session){
    const own=await request('chat-selected-signing-material',{identity:context.identitySelection.nativeBinding(identity)});
    await context.identitySelection.validateMaterial(own,identity,'signing');
    assertAccount();
-   return context.composeReviews.prepare(own,contact,{account:context.account,subject:d.subject,service,space,identity,compatibilityConfirmed:d.compatibilityConfirmed===true});
+   return context.composeReviews.prepare(own,contact,{account:context.account,subject:d.subject,service,space,identity,encryptToSelf:d.encryptToSelf,compatibilityConfirmed:d.compatibilityConfirmed===true});
   }
   // Every network operation still checks the authenticated Google account
   // before reading data or consuming a send review. Offline preparation does
@@ -90,14 +90,16 @@ export function createTransport(session){
     const linked=resource(links[0][1],'message');if(linked===name||linked.split('/messages/')[0]!==name.split('/messages/')[0])throw Error('Certificate link leaves conversation');
     certMessage=await session.request(CHAT,'/v1/'+linked);if(!m.sender?.name||certMessage.sender?.name!==m.sender.name)throw Error('Certificate message sender differs');
    }
-   // Attached certificates establish mathematical identity only. Match the
-   // full fingerprint against the selected, currently valid local trust entry.
-   const contact=await context.certificateStore.trustedContact(d.contact);
+   // Match the attached certificate against the selected trust entry or
+   // explicitly selected own identity before downloading the encrypted bundle.
+   const own=!!d.ownIdentity;
+   const signer=own?await context.identitySelection.get(d.ownIdentity,context.account):await context.certificateStore.trustedContact(d.contact);
    const certificate=await download(certMessage,'pq-mail-sender-key.pgp');
    const info=await context.certificateStore.preview(b64(certificate));
-   if(contact.fingerprint!==info.fingerprint)throw Error('Attached certificate does not match the trusted sender');
+   if(signer.fingerprint!==info.fingerprint)throw Error('Attached certificate does not match the selected signer');
    const cipher=b64(await download(m,'message.pgp'));
-   await context.certificateStore.assertContact(contact);
+   if(own)await context.identitySelection.assert(signer);
+   else await context.certificateStore.assertContact(signer);
    return {encrypted:true,cipher};
   }
   if(op==='chat-mail-send'||op==='chat-send'){

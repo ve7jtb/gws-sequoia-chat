@@ -104,10 +104,11 @@ function operationSlots(identity,purpose){
 }
 // Public inspector capabilities, not the presence of a classical component,
 // control fallback warnings. A modern hybrid signature is still PQ protected.
-function compatibilityWarnings(sender,recipient){
+function compatibilityWarnings(sender,recipient,encryptToSelf=false){
  const warnings=[];
  if(sender?.pqSigning===false)warnings.push('The selected compatibility identity uses classical signing, which is not post-quantum resistant.');
  if(recipient?.pqEncryption===false)warnings.push('This recipient certificate uses classical encryption, which is not post-quantum resistant.');
+ if(encryptToSelf&&sender?.pqEncryption===false&&sender.certificate!==recipient?.certificate)warnings.push('Your copy uses classical encryption. The whole message loses post-quantum confidentiality.');
  return warnings;
 }
 function versionRank(identity){return ({6:0,5:1,4:2})[identity.version||6]??3;}
@@ -150,7 +151,12 @@ function clearPendingOpen(){openMessage=null;localEncrypted=null;$('open').close
 function beginReading(){clearPendingOpen();readerEvidence=null;$('reader').hidden=true;return ++readerGeneration;}
 function assertReading(generation){if(generation!==readerGeneration)throw Error('Message view changed or locked; open it again.');}
 function options(id,rows,value,label){const el=$(id),old=el.value;el.replaceChildren();for(const row of rows){const o=document.createElement('option');o.value=value(row);o.textContent=label(row);el.append(o);}if([...el.options].some(o=>o.value===old))el.value=old;}
-function renderContacts(){const ordered=[...contacts].sort((a,b)=>a.email.localeCompare(b.email)||versionRank(a)-versionRank(b)||Number(a.pqEncryption===false)-Number(b.pqEncryption===false));for(const id of ['recipient','signer'])options(id,ordered,c=>c.id,contactLabel);$('contact-list').replaceChildren();for(const c of ordered){const el=document.createElement('div');el.className='contact';el.textContent=contactLabel(c)+'\n'+c.fingerprint;$('contact-list').append(el);}}
+// Local identities can verify a sent copy without creating a contact or trust entry.
+function renderExpectedSigners(){
+ const own=sendIdentities.map(identity=>({id:'own:'+identity.id,label:'My signed copy · '+identityLabel(identity)}));
+ options('signer',[...contacts.map(contact=>({id:contact.id,label:contactLabel(contact)})),...own],c=>c.id,c=>c.label);
+}
+function renderContacts(){const ordered=[...contacts].sort((a,b)=>a.email.localeCompare(b.email)||versionRank(a)-versionRank(b)||Number(a.pqEncryption===false)-Number(b.pqEncryption===false));options('recipient',ordered,c=>c.id,contactLabel);renderExpectedSigners();$('contact-list').replaceChildren();for(const c of ordered){const el=document.createElement('div');el.className='contact';el.textContent=contactLabel(c)+'\n'+c.fingerprint;$('contact-list').append(el);}}
 // Local inventory is independent of Gmail/Chat login and never prompts for PINs.
 async function refreshCertificates(){const r=await call('chat-cert-list');contacts=r.contacts;renderContacts();renderSavedCertificates(r.certificates);}
 // A v4 hybrid view and its classical-only view can share both signing key and
@@ -159,11 +165,12 @@ async function refreshCertificates(){const r=await call('chat-cert-list');contac
 function identityLabel(c){return c.email+' · v'+(c.version||6)+' '+(c.signingAlgorithm||'signing algorithm checked from certificate')+' · encrypt: '+(c.encryptionAlgorithm||'algorithm checked from certificate')+' · '+custodyLabel(c)+' · '+c.fingerprint.slice(-12);}
 async function refreshSendIdentities(){
  const generation=++identityListGeneration;
- if(!identitySelection||!ownEmail){sendIdentities=[];for(const id of ['send-identity','test-identity'])options(id,[],c=>c.id,identityLabel);$('send-identity-help').textContent='Configure your Google account in Account, then restore its supported public identity in Identities.';window.dispatchEvent(new Event('iwa-signing-identities-updated'));return;}
+ if(!identitySelection||!ownEmail){sendIdentities=[];renderExpectedSigners();for(const id of ['send-identity','test-identity'])options(id,[],c=>c.id,identityLabel);$('send-identity-help').textContent='Configure your Google account in Account, then restore its supported public identity in Identities.';window.dispatchEvent(new Event('iwa-signing-identities-updated'));return;}
  const account=ownEmail,snapshot=accountSnapshot;
  const listed=await identitySelection.list(account);
  if(generation!==identityListGeneration||account!==ownEmail||snapshot!==accountSnapshot)return;
  sendIdentities=[...listed.choices].sort((a,b)=>versionRank(a)-versionRank(b)||Number(a.pqSigning===false)-Number(b.pqSigning===false));
+ renderExpectedSigners();
  const before=$('send-identity').value;options('send-identity',sendIdentities,c=>c.id,identityLabel);
  options('test-identity',sendIdentities.filter(c=>c.provider!=='software'),c=>c.id,identityLabel);
  // This preference contains only a public inventory identifier. It never
@@ -277,7 +284,7 @@ function serviceLabels(){
   $('send-help').textContent='Only the .pgp ciphertext is uploaded. Google sharing permissions remain unchanged. No email or Chat message is sent.';
  }
  $('open-title').textContent=drive?'Decrypt and verify Drive file':'Decrypt and verify '+name+(mail?' email':' bundle');
- $('open-help').textContent=(mail?'Verify against the selected trusted sender certificate.':'The attached certificate must match this trusted contact.')+' Choose the matching hardware or unlocked software identity next.';
+ $('open-help').textContent=(mail?'Choose the expected trusted signer or your own signing identity.':'The attached certificate must match the selected trusted signer or your own signing identity.')+' Choose the matching hardware or unlocked software identity next.';
  $('decrypt').textContent='Decrypt '+name;
 }
 function tab(name){if(['ssh','local-files'].includes(name)&&!window.vaultIsUnlocked?.())return;if(name!=='inbox'){readerGeneration++;readerEvidence=null;clearPendingOpen();}document.querySelectorAll('.tab').forEach(el=>el.hidden=el.id!==name);document.querySelectorAll('[data-tab]').forEach(b=>b.classList.toggle('active',b.dataset.tab===name));serviceLabels();}
@@ -380,7 +387,7 @@ async function bootstrap(){
  say(ownEmail?'Ready. Local certificates and account settings are available; unlock the vault and sign in to Google.':'Ready. Configure your Google account in Account. Contacts, saved identities and the existing vault are available.');tab(ownEmail?'inbox':'account-settings');
 }
 async function loadSpaces(token=''){if(isDrive()){tab('drive-files');return driveList();}if(isMail()){const a=await call('chat-mail-connect');say('Gmail connected: '+a.account);pages=[''];page=0;await messages();return;}const r=await call('chat-spaces',{page:token});spaces=token?[...spaces,...r.spaces]:r.spaces;spaceNext=r.next;options('space',spaces,s=>s.name,s=>s.title);$('more-spaces').hidden=!spaceNext;say('Chat connected. Select a conversation to read messages.');}
-async function messages(token=''){if(isDrive()){tab('drive-files');return driveList();}const r=await call(isMail()?'chat-mail-list':'chat-messages',isMail()?{page:token,query:$('mail-query').value}:{space:$('space').value,page:token});next=r.next;$('messages').replaceChildren();for(const m of r.messages){const b=document.createElement('button');b.textContent=(m.encrypted?'🔒 Encrypted bundle · ':'')+m.time+'\n'+m.text;b.addEventListener('click',()=>{if(isMail()&&!m.encrypted){readOrdinary(m.name).catch(e=>say(e.message,true));return;}if(!m.encrypted){say('This is a Google Chat text/certificate message, not an encrypted bundle.');return;}if(!contacts.length){say('Import and trust the sender’s certificate first.',true);tab('contacts');return;}openRemoteMessage(m.name);});$('messages').append(b);}$('newer').disabled=page===0;$('older').disabled=!next;say(service()+' messages loaded. Encrypted content is decrypted only when opened.');}
+async function messages(token=''){if(isDrive()){tab('drive-files');return driveList();}const r=await call(isMail()?'chat-mail-list':'chat-messages',isMail()?{page:token,query:$('mail-query').value}:{space:$('space').value,page:token});next=r.next;$('messages').replaceChildren();for(const m of r.messages){const b=document.createElement('button');b.textContent=(m.encrypted?'🔒 Encrypted bundle · ':'')+m.time+'\n'+m.text;b.addEventListener('click',()=>{if(isMail()&&!m.encrypted){readOrdinary(m.name).catch(e=>say(e.message,true));return;}if(!m.encrypted){say('This is a Google Chat text/certificate message, not an encrypted bundle.');return;}if(!contacts.length&&!sendIdentities.length){say('Import and trust the sender’s certificate first.',true);tab('contacts');return;}openRemoteMessage(m.name);});$('messages').append(b);}$('newer').disabled=page===0;$('older').disabled=!next;say(service()+' messages loaded. Encrypted content is decrypted only when opened.');}
 function openRemoteMessage(name){
  // Each provider selection owns a fresh dialog. In particular, a local file
  // dismissed with Escape must not win over this newly selected message ID.
@@ -460,7 +467,7 @@ event('prepare',async()=>{
  if(!recipient)throw Error('Choose a trusted recipient.');
  // Snapshot editable fields before any asynchronous work. Changes typed while
  // the PIV PIN dialog is open cannot change what this operation signs.
- const mail=isMail(),space=$('space').value,senderChoice=$('send-identity').value;
+ const mail=isMail(),space=$('space').value,senderChoice=$('send-identity').value,encryptToSelf=$('encrypt-to-self').checked;
  const files=[...$('files').files],localFiles=isDrive()?[]:[...localAttachments];
  const compose={sender:ownEmail,recipient:recipient.email,subject:$('subject').value,
   body:$('body').value,html:$('formatted').checked?formatMessage($('body').value):''};
@@ -471,7 +478,7 @@ event('prepare',async()=>{
   const snapshot=accountSnapshot;
   const assertSender=async()=>{assertAccount(snapshot);await identitySelection.assert(sender);assertAccount(snapshot);if($('send-identity').value!==senderChoice)throw Error('Sending identity changed; prepare again.');};
   await assertSender();
-  const warnings=compatibilityWarnings(sender,selected);
+  const warnings=compatibilityWarnings(sender,selected,encryptToSelf);
   const compatibilityConfirmed=!warnings.length||window.confirm(warnings.join('\n\n')+'\n\nContinue with this compatibility profile?');
   if(!compatibilityConfirmed)throw Error('Compatibility signing/encryption cancelled before private operations.');
   await certificateStore.assertContact(selected);await assertSender();
@@ -479,11 +486,11 @@ event('prepare',async()=>{
   compose.attachments=await readAttachments(files,localFiles,window.localFiles,signingAbort.signal);
   // This metadata-only route does not receive MIME or prompt for a PIN.
   const material=await dispatchRequest(isDrive()?'chat-drive-prepare':mail?'chat-mail-prepare':'chat-prepare',{
-   ...(!mail?{space}:{}),contact:recipient.id,subject:compose.subject,identity:senderChoice,compatibilityConfirmed});
+   ...(!mail?{space}:{}),contact:recipient.id,subject:compose.subject,identity:senderChoice,compatibilityConfirmed,encryptToSelf});
   prepared=material.review;
   const encrypted=await signBundle(material,compose,sender,selected,assertSender,signingAbort.signal);
   await assertSender();const r=await composeReviews.complete(material.review,encrypted.cipher);
-  review=r.review;$('send-details').textContent='Send as: '+r.sender+' · '+custodyLabel(sender)+'\nSigning certificate: '+r.senderFingerprint+'\nSubject: '+r.subject+'\n'+(mail?'Service: ':'Chat conversation: ')+r.space+'\nRecipient: '+r.recipient+'\nFingerprint: '+r.fingerprint+(r.compatibilityWarnings?.length?'\n\n'+r.compatibilityWarnings.join('\n'):'');
+  review=r.review;$('send-details').textContent='Send as: '+r.sender+' · '+custodyLabel(sender)+'\nSigning certificate: '+r.senderFingerprint+'\nSubject: '+r.subject+'\n'+(mail?'Service: ':'Chat conversation: ')+r.space+'\nRecipient: '+r.recipient+'\nFingerprint: '+r.fingerprint+'\nEncrypt to myself: '+(r.encryptToSelf?'Yes':'No')+(r.compatibilityWarnings?.length?'\n\n'+r.compatibilityWarnings.join('\n'):'');
   $('confirm-send').showModal();say(service()+' signature constructed and verified in WASM; encrypted message ready for review.');
  } catch(e){if(prepared)composeReviews.cancel(prepared);throw e;}
  finally {signingAbort=null;operationBusy(false);}
@@ -507,7 +514,7 @@ event('save-encrypted',async()=>{
   say('Encrypted email exported locally; nothing sent. Prepare again before sending.');
  }finally{operationBusy(false);}
 });
-event('send',async()=>{const rid=review;review=null;$('confirm-send').close();if(!rid)throw Error('Prepare a new bundle first.');const r=await call(isMail()?'chat-mail-send':'chat-send',{review:rid,confirmed:true});say((isMail()?'Gmail message sent: ':'Chat message sent: ')+r.sent);$('subject').value='';$('body').value='';$('files').value='';$('file-list').textContent='';clearLocalFileSelection();});
+event('send',async()=>{const rid=review;review=null;$('confirm-send').close();if(!rid)throw Error('Prepare a new bundle first.');const r=await call(isMail()?'chat-mail-send':'chat-send',{review:rid,confirmed:true});say((isMail()?'Gmail message sent: ':'Chat message sent: ')+r.sent);$('subject').value='';$('body').value='';$('files').value='';$('file-list').textContent='';clearLocalFileSelection();$('encrypt-to-self').checked=true;});
 event('cancel-open',clearPendingOpen);
 function cancelDecryptionChoice(){
  const pending=decryptionChoice;decryptionChoice=null;$('matched-identity').close();
@@ -518,7 +525,7 @@ function reviewMatchedIdentity(matched,generation,account){
  return new Promise((resolve,reject)=>{
   decryptionChoice={matched,generation,account,resolve,reject};
   options('decrypt-identity',matched.choices,c=>c.id,identityLabel);
-  $('matched-identity-help').textContent=matched.choices.length===1?'The encrypted recipient packet matches this saved identity. Review its custody provider before continuing.':'More than one saved identity matches this recipient key. Select its custody provider; no private operation has started.';
+  $('matched-identity-help').textContent=matched.choices.length===1?'An encrypted recipient packet matches this saved identity. Review its custody provider before continuing.':'More than one saved identity can decrypt this message. Choose the identity and custody provider; no private operation has started.';
   showMatchedIdentity();$('matched-identity').showModal();
  });
 }
@@ -547,32 +554,32 @@ async function decryptSelected(){
  // PIN submission and display; no fallback to a remote message ID is allowed.
  const local=localEncrypted,name=openMessage,fromDrive=local?.source==='Drive',importFiles=local?.source==='Local files',generation=beginReading();$('read-certificates').replaceChildren();
  if(!local&&!name)throw Error('Open an encrypted message first.');
- const selectedService=local?'Gmail':service(),selectedContact=$('signer').value;
- const selected=await certificateStore.trustedContact(selectedContact);
- const packet=local||await call(isMail()?'chat-mail-open':'chat-open',{message:name,contact:selectedContact});
- const material=await certificateStore.material();
+ const selectedService=local?'Gmail':service(),signerChoice=$('signer').value;
+ const ownId=signerChoice.startsWith('own:')?signerChoice.slice(4):null;
+ const selected=ownId?await identitySelection.get(ownId,account.email):await certificateStore.trustedContact(signerChoice);
+ const assertSigner=()=>ownId?identitySelection.assert(selected):certificateStore.assertContact(selected);
+ const packet=local||await call(isMail()?'chat-mail-open':'chat-open',{message:name,...(ownId?{ownIdentity:ownId}:{contact:signerChoice})});
+ // An explicitly selected own identity supplies an ephemeral verification
+ // binding for this operation alone. No certificate is saved or marked trusted.
+ const material=ownId?{certificates:[selected.certificate],bindings:[{email:selected.email,fingerprint:selected.fingerprint}],saved:[]}:
+  await certificateStore.material();
  const envelope=packet.cipher?packet:await processMessage(packet,material);
  if(!envelope.encrypted||!envelope.cipher)throw Error('No supported encrypted envelope.');
- // Match the named PKESK fingerprint in WASM before contacting any private
- // backend. Stored labels or the currently selected Compose identity cannot
- // override which key the encrypted message addresses.
- // Recheck sender trust, reader generation and vault state across every await.
- await certificateStore.assertContact(selected);
- assertReading(generation);window.vaultGate?.();
+ // The named recipient packet and the saved identity both must match before a PIN.
+ await assertSigner();assertReading(generation);window.vaultGate?.();
  operationBusy(true);let matched;
  try{matched=await identitySelection.match(envelope.cipher,account.email);}finally{operationBusy(false);}
- await certificateStore.assertContact(selected);assertReading(generation);assertAccount(account);window.vaultGate?.();
+ await assertSigner();assertReading(generation);assertAccount(account);window.vaultGate?.();
  const recipient=await reviewMatchedIdentity(matched,generation,account);
+ const ownCopy=!!ownId&&selected.certificateHash===recipient.certificateHash&&selected.email===recipient.email;
+ const guard=async()=>{await assertSigner();await identitySelection.assert(recipient);assertReading(generation);assertAccount(account);window.vaultGate?.();};
  const r=await decryptInIwa({cipher:envelope.cipher,service:selectedService,native:identityRequest(recipient),identity:identitySelection.nativeBinding(recipient),recipientKey:recipient.recipientKey,
   validateMaterial:material=>identitySelection.validateMaterial(material,recipient,'decryption'),
-  verification:{material:await certificateStore.material(),expectedEmail:selected.email,
-   expectedFingerprint:selected.fingerprint,recipient:recipient.email},
-  gate:async()=>{await certificateStore.assertContact(selected);await identitySelection.assert(recipient);assertReading(generation);assertAccount(account);window.vaultGate?.();}});
- const guard=async()=>{await certificateStore.assertContact(selected);await identitySelection.assert(recipient);assertReading(generation);assertAccount(account);window.vaultGate?.();};
+  verification:{material,expectedEmail:selected.email,expectedFingerprint:selected.fingerprint,recipient:recipient.email,ownCopy},gate:guard});
  await guard();
  if(!r.verified)throw Error('Signature verification failed.');
  $('read-subject').textContent=r.subject;$('verified').classList.remove('error');
- $('verified').textContent='Encryption: Encrypted (decrypted) with '+custodyLabel(recipient)+' · Signature: Valid · Certificate trust: Trusted '+r.sender+'\n'+r.signatures[0].fingerprint+' · '+(r.signatures[0].algorithm||'')+(r.warning?'\n'+r.warning:'');
+ $('verified').textContent='Encryption: Encrypted (decrypted) with '+custodyLabel(recipient)+' · Signature: Valid · '+(ownId?'My identity: ':'Certificate trust: Trusted ')+r.sender+'\n'+r.signatures[0].fingerprint+' · '+(r.signatures[0].algorithm||'')+(r.warning?'\n'+r.warning:'');
  $('read-body').textContent=r.text;$('toggle-html').hidden=!r.html;renderSafeHtml($('read-html'),r.html||'');
  $('read-html').hidden=true;$('read-body').hidden=false;
  renderFiles(r.attachments,importFiles?guard:null);$('reader').hidden=false;
@@ -723,6 +730,7 @@ function reviewLocalPgp(file){
   options('local-pgp-recipient',[{id:''},...contacts],item=>item.id,item=>item.id?contactLabel(item):'Choose a trusted recipient');
   $('local-pgp-signer').value='';
   $('local-pgp-recipient').value='';
+  $('local-pgp-encrypt-to-self').checked=true;
   $('local-pgp-dialog').showModal();
  }catch(error){closeLocalPgp();say(error.message,true);}
 }
@@ -737,7 +745,7 @@ event('local-pgp-connect',async()=>{
 async function exportLocalPgp(toDrive){
  if(busy||!localPgpFile)return;
  driveVaultGate();
- const file=localPgpFile,signerId=$('local-pgp-signer').value,recipientId=$('local-pgp-recipient').value;
+ const file=localPgpFile,signerId=$('local-pgp-signer').value,recipientId=$('local-pgp-recipient').value,encryptToSelf=$('local-pgp-encrypt-to-self').checked;
  if(!signerId||!recipientId){$('local-pgp-status').textContent='Choose a signing identity and trusted recipient.';return;}
  const account=accountSnapshot;assertAccount(account);
  // Check Drive before signing. The Mac path has no dependency on Drive or OAuth.
@@ -758,12 +766,12 @@ async function exportLocalPgp(toDrive){
   const recipient=await certificateStore.trustedContact(recipientId);
   const guard=async()=>{signal.throwIfAborted();driveVaultGate();assertAccount(account);await identitySelection.assert(signer);signal.throwIfAborted();assertAccount(account);};
   await guard();
-  const warnings=compatibilityWarnings(signer,recipient);
+  const warnings=compatibilityWarnings(signer,recipient,encryptToSelf);
   if(warnings.length&&!window.confirm(warnings.join('\n\n')+'\n\nContinue with this compatibility profile?'))return;
   const subject='File: '+file.name;
   const own=await identityRequest(signer)('chat-selected-signing-material',{identity:identitySelection.nativeBinding(signer)},{signal});
   await guard();
-  const material=await composeReviews.prepare(own,recipient,{account:account.email,subject,service:'Local files',space:'Local files',identity:signer,compatibilityConfirmed:true});
+  const material=await composeReviews.prepare(own,recipient,{account:account.email,subject,service:'Local files',space:'Local files',identity:signer,compatibilityConfirmed:true,encryptToSelf});
   prepared=material.review;
   const attachments=await readAttachments([],[file],window.localFiles,signal);
   const encrypted=await signBundle(material,{
@@ -838,13 +846,13 @@ async function readLocalFile(file){
  await certificateStore.assertRevision(material.revision);assertReading(generation);
  if(r.encrypted){
   if(!r.cipher)throw Error('No supported encrypted envelope.');
-  if(!contacts.length)throw Error('Import and trust the expected sender certificate before decrypting.');
+  if(!contacts.length&&!sendIdentities.length)throw Error('Import and trust the expected sender certificate before decrypting.');
   // Store only the parsed ciphertext, never local paths or outer sender claims.
   // The next dialog requires an existing trusted contact; signed inner headers
   // and the fixed configured recipient are verified after native decapsulation.
   localEncrypted={encrypted:true,cipher:r.cipher};
   $('open-title').textContent='Decrypt and verify local email';
-  $('open-help').textContent='Select the expected trusted sender. This local file is not uploaded. Choose the matching identity next.';
+  $('open-help').textContent='Select a trusted sender or your own signing identity. This local file is not uploaded. Choose the matching identity next.';
   $('decrypt').textContent='Decrypt local email';$('open').showModal();
   say('Encrypted local email ready; review the expected trusted sender.');return;
  }
@@ -854,7 +862,7 @@ $('local-mail').addEventListener('change',async()=>{try{await readLocalFile($('l
 async function reviewLocalPgpImport(file){
  if(busy)throw Error('An operation is already running.');
  driveVaultGate();const account=accountSnapshot;assertAccount(account);
- if(!contacts.length)throw Error('Import and trust the expected signer certificate first.');
+ if(!contacts.length&&!sendIdentities.length)throw Error('Import and trust the expected signer certificate first.');
  const generation=beginReading();
  const {b64,LIMIT}=await import('./message-mime.js');
  if(!/\.pgp$/i.test(file.name)||!file.size||file.size>LIMIT)throw Error('Choose a signed and encrypted .pgp bundle up to 256 KiB.');
@@ -863,7 +871,7 @@ async function reviewLocalPgpImport(file){
  tab('inbox');
  localEncrypted={encrypted:true,cipher,source:'Local files'};
  $('open-title').textContent='Decrypt and verify OpenPGP for Local files';
- $('open-help').textContent='Choose the expected trusted signer. After verification, you can encrypt and save individual attachments in Local files.';
+ $('open-help').textContent='Choose the expected trusted signer or your own signing identity. After verification, you can encrypt and save individual attachments in Local files.';
  $('decrypt').textContent='Decrypt and verify';$('open').showModal();
 }
 
@@ -874,7 +882,7 @@ window.addEventListener('iwa-vault-locked',()=>{
  clearLocalFileSelection();
  // Hide software choices synchronously. A delayed older inventory read cannot
  // repopulate them after locking, even if its public validation was in flight.
- sendIdentities=sendIdentities.filter(c=>c.provider!=='software');options('send-identity',sendIdentities,c=>c.id,identityLabel);updateIdentityHelp();
+ sendIdentities=sendIdentities.filter(c=>c.provider!=='software');renderExpectedSigners();options('send-identity',sendIdentities,c=>c.id,identityLabel);updateIdentityHelp();
  refreshSendIdentities().catch(e=>say(e.message,true));
 });
 for(const event of ['iwa-vault-unlocked','iwa-software-identities-changed'])window.addEventListener(event,()=>{invalidateCertificateViews();refreshSendIdentities().catch(e=>say(e.message,true));});
@@ -974,6 +982,7 @@ event('drive-upload',async()=>{
  try{
   const output=await composeReviews.exportPgp(rid,ownEmail,true);window.vaultGate();assertAccount(snapshot);
   const result=await (await driveTransport()).upload(output.cipher);
+  $('encrypt-to-self').checked=true;
   say('Encrypted file uploaded to Drive: '+result.name+'. No email sent.');$('drive-status').textContent='Upload complete: '+result.name;
  }catch(error){throw Error(error.message+' Upload outcome may be uncertain if a request reached Google. Check the Drive list before preparing another upload.');}
  finally{operationBusy(false);}
@@ -988,9 +997,9 @@ async function driveDownload(open){
    a.href=url;a.download='encrypted-file.pgp';a.click();setTimeout(()=>URL.revokeObjectURL(url),1000);
    say('Encrypted .pgp downloaded. Its signature has not yet been verified.');return;
   }
-  if(!contacts.length)throw Error('Import and trust the expected sender certificate before decrypting.');
+  if(!contacts.length&&!sendIdentities.length)throw Error('Import and trust the expected sender certificate before decrypting.');
   tab('inbox');beginReading();localEncrypted={encrypted:true,cipher,source:'Drive'};
-  $('open-title').textContent='Decrypt and verify Drive file';$('open-help').textContent='Select the expected trusted signer. The matching software or YubiKey recipient identity will be selected before decryption. Nothing is saved or trusted automatically.';
+  $('open-title').textContent='Decrypt and verify Drive file';$('open-help').textContent='Select a trusted sender or your own signing identity. The matching software or YubiKey recipient identity will be selected before decryption. Nothing is saved or trusted automatically.';
   $('decrypt').textContent='Decrypt and verify';$('open').showModal();say('Encrypted Drive file downloaded; choose its trusted signer.');
  }finally{operationBusy(false);}
 }

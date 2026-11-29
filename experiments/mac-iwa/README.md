@@ -196,6 +196,13 @@ to another device. **Download** decrypts a file and saves a plaintext copy
 through the browser. Locking the vault clears the file list and cancels
 pending encryption or decryption.
 
+**Encrypt to myself as well** is selected by default when composing Gmail,
+Google Chat or Drive content, or exporting a signed encrypted `.pgp` from
+**Local files**. The selected sending identity can decrypt the same ciphertext
+as the recipient. Clear the checkbox to omit the sender copy. To verify and
+open your copy in the IWA, select **My signed copy** for that identity in the
+expected signer list. The original recipient stays in the signed message.
+
 ### macOS lock and download test (0.20.64 Testing)
 
 On 2026-11-28, Chromium on macOS loaded the signed Testing update after a

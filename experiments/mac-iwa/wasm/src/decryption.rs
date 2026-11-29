@@ -68,21 +68,26 @@ thread_local! {
 /// Validate the envelope before any private operation. Named v3 PKESKs are
 /// needed by v4 compatibility certificates; v6 PKESKs bind a full fingerprint.
 /// Only SEIPDv1 (authenticated MDC) or SEIPDv2 (AEAD) can carry message data.
-fn envelope(cipher:&[u8])->Result<(pgp::packet::PKESK,Option<S>)> {
+pub(super) fn envelope(cipher:&[u8])->Result<(Vec<pgp::packet::PKESK>,Option<S>)> {
     ensure!(!cipher.is_empty()&&cipher.len()<=LIMIT,"Ciphertext limit");
     let pile=pgp::PacketPile::from_bytes(cipher)?;
-    let packets:Vec<_>=pile.children().collect();
-    ensure!(packets.len()==2,"Exactly one recipient and protected payload required");
-    let pk=match packets[0]{pgp::Packet::PKESK(p)=>p.clone(),_=>bail!("PKESK required")};
-    ensure!(pk.recipient().is_some(),"Hidden recipients unsupported");
-    ensure!(matches!(pk.pk_algo(),A::MLKEM768_X25519|A::MLKEM1024_X448|A::ECDH),"Unsupported recipient algorithm");
-    let algorithm=match packets[1]{
+    let mut packets:Vec<_>=pile.children().collect();
+    ensure!((2..=17).contains(&packets.len()),"Bounded recipient list and protected payload required");
+    let algorithm=match packets.pop().unwrap(){
         pgp::Packet::SEIP(pgp::packet::SEIP::V2(p))=>Some(p.symmetric_algo()),
-        pgp::Packet::SEIP(pgp::packet::SEIP::V1(_))=>{ensure!(pk.version()==3,"Legacy payload requires v3 PKESK");None},
+        pgp::Packet::SEIP(pgp::packet::SEIP::V1(_))=>None,
         _=>bail!("Authenticated SEIPD required"),
     };
     if let Some(a)=algorithm{ensure!(matches!(a,S::AES128|S::AES192|S::AES256),"AES required");}
-    Ok((pk,algorithm))
+    let mut recipients=Vec::new();
+    for packet in packets {
+        let pgp::Packet::PKESK(pk)=packet else{bail!("PKESK required");};
+        let handle=pk.recipient().context("Named recipient required")?;
+        ensure!(algorithm.is_some()||pk.version()==3,"Legacy payload requires v3 PKESK");
+        ensure!(!recipients.iter().any(|other: &pgp::packet::PKESK|other.recipient().unwrap().aliases(&handle)),"Duplicate or ambiguous recipient packet");
+        recipients.push(pk.clone());
+    }
+    Ok((recipients,algorithm))
 }
 pub(super) fn prepare(v: &serde_json::Value, started: f64) -> Result<(Pending, serde_json::Value)> {
     schema(v, &["requestId", "cipher", "recipientCertificate", "recipientKey", "purpose"])?;
@@ -104,8 +109,11 @@ pub(super) fn prepare(v: &serde_json::Value, started: f64) -> Result<(Pending, s
     // message compatibility. Its origin-bound unsigned format remains L3/v6.
     if vault{ensure!(key.version()==6&&key.pk_algo()==A::MLKEM768_X25519,"Existing vault profile required");}
     let cipher=decode(v,"cipher",if vault{16384}else{LIMIT})?;
-    let (pkesk,algorithm)=envelope(&cipher)?;
-    ensure!(pkesk.recipient().unwrap().aliases(pgp::KeyHandle::from(key.fingerprint()))&&pkesk.pk_algo()==key.pk_algo(),"Recipient mismatch");
+    let (packets,algorithm)=envelope(&cipher)?;
+    if vault{ensure!(packets.len()==1,"Exactly one vault recipient required");}
+    let pkesk=packets.into_iter().find(|p|p.recipient().unwrap().aliases(pgp::KeyHandle::from(key.fingerprint())))
+        .context("Recipient mismatch")?;
+    ensure!(pkesk.pk_algo()==key.pk_algo(),"Recipient algorithm mismatch");
     if vault{ensure!(pkesk.version()==6&&algorithm.is_some(),"Vault AEAD profile required");}
     let (ephemeral,mlkem,wrapped):(&[u8],&[u8],&[u8])=match pkesk.esk(){
         mpi::Ciphertext::MLKEM768_X25519{ecdh,mlkem,esk}=>(ecdh.as_ref(),mlkem.as_ref(),esk.as_ref()),
@@ -126,15 +134,12 @@ pub(super) fn prepare(v: &serde_json::Value, started: f64) -> Result<(Pending, s
         "recipientKey":recipient,"mlkemCiphertext":B64.encode(mlkem),"x25519Ephemeral":B64.encode(ephemeral)});
     Ok((Pending{started,request:request.clone(),cipher,key,pkesk,algorithm,vault},request))
 }
-fn named_recipient(cipher:&[u8])->Result<pgp::KeyHandle>{
-    Ok(envelope(cipher)?.0.recipient().context("Named recipient required")?)
-}
-
 fn matching_identities(v: &serde_json::Value) -> Result<serde_json::Value> {
     schema(v, &["cipher", "candidates"])?;
     let cipher=decode(v,"cipher",LIMIT)?;
     if super::libre::is_message(&cipher){return super::libre::match_recipients(v);}
-    let recipient=named_recipient(&cipher)?;
+    let (packets,_)=envelope(&cipher)?;
+    let mut bindings=std::collections::BTreeMap::new();
     let candidates=v["candidates"].as_array().context("Own identities required")?;
     ensure!(candidates.len() <= 16, "Too many own identities");
     let mut matches=Vec::new(); let mut ids=std::collections::BTreeSet::new();
@@ -147,7 +152,10 @@ fn matching_identities(v: &serde_json::Value) -> Result<serde_json::Value> {
         let info=super::certificates::inspect_identity_value(&B64.encode(certificate))?;
         if info["supported"] != true {continue;}
         let full:pgp::Fingerprint=field(&info,"recipientKey")?.parse()?;
-        if !recipient.aliases(pgp::KeyHandle::from(full)){continue;}
+        let Some(index)=packets.iter().position(|p|p.recipient().unwrap().aliases(pgp::KeyHandle::from(full.clone()))) else{continue;};
+        // A short v3 key ID may identify multiple local keys. Fail closed
+        // when one packet aliases two distinct full fingerprints.
+        if let Some(previous)=bindings.insert(index,full.clone()){ensure!(previous==full,"Ambiguous recipient key ID");}
         // Reuse the exact pre-decryption validation, so matching cannot approve
         // a recipient which the existing split-phase parser would reject. Drop
         // this local Pending immediately; no global state or private material is
@@ -163,10 +171,16 @@ fn matching_identities(v: &serde_json::Value) -> Result<serde_json::Value> {
     // resolve that ambiguity. Array order is never an authorization decision.
     // A v3 PKESK carries only a key ID. Do not collapse distinct full keys with
     // a colliding ID into a single identity; require an unambiguous fingerprint.
-    let full=matches.first().and_then(|v|v["recipientKey"].as_str()).unwrap_or("").to_owned();
-    ensure!(matches.iter().all(|v|v["recipientKey"]==full),"Ambiguous recipient key ID");
+    let full=common_recipient(&matches);
     Ok(serde_json::json!({"cipherHash":format!("{:x}",Sha256::digest(&cipher)),
         "recipientKey":full,"matches":matches}))
+}
+
+// Keep the legacy top-level hint only when all matches use the same key.
+pub(super) fn common_recipient(matches: &[serde_json::Value]) -> serde_json::Value {
+    let Some(first)=matches.first() else{return serde_json::Value::Null;};
+    let key=&first["recipientKey"];
+    if matches.iter().all(|item|&item["recipientKey"]==key){key.clone()}else{serde_json::Value::Null}
 }
 
 /// Match a message to saved public identities without opening any card session.

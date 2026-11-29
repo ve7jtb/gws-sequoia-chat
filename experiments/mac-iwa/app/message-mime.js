@@ -109,9 +109,11 @@ export async function readMessage(packet,material,verify){
  result.warning=result.signatureStatus==='invalid'?'WARNING: Invalid signature. This message may have been altered or forged. Saved certificate trust does not authenticate it.':
   (result.verified&&signatures.some(s=>s.pqSigning===false)?'WARNING: This valid signature uses a classical algorithm and is not post-quantum resistant.':'');
  if(packet.encrypted){
-  // Encrypted messages must match the explicitly selected trusted peer and our
-  // own recipient, not just an arbitrary cryptographically valid attachment.
-  if(!result.verified||signatures.length!==1||signatures[0].fingerprint!==packet.expectedFingerprint||email!==packet.expectedEmail.toLowerCase()||(outer.to||[]).length!==1||outer.to[0].address?.toLowerCase()!==packet.recipient.toLowerCase()||!signatures[0].trusted)throw Error('Decrypted bundle failed sender, recipient, signature or trust checks');
+  // The original To stays in the signed MIME for a sender copy. Allow a
+  // different To only for a copy opened with the selected own certificate.
+  const recipient=packet.recipient.toLowerCase(),to=(outer.to||[]);
+  const bound=outer.headers.filter(h=>h.key.toLowerCase()==='to').length===1&&to.length===1&&!!to[0].address&&(to[0].address.toLowerCase()===recipient||(packet.ownCopy===true&&email===recipient));
+  if(!result.verified||signatures.length!==1||signatures[0].fingerprint!==packet.expectedFingerprint||email!==packet.expectedEmail.toLowerCase()||!bound||!signatures[0].trusted)throw Error('Decrypted bundle failed sender, recipient, signature or trust checks');
   result.notice='Authenticated encryption; signature verified by baseline Sequoia WASM.';
  }
  return result;

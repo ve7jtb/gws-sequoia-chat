@@ -90,7 +90,7 @@ export function createIdentitySelection({store,inspect,match,supports=()=>true})
    const matched=[];
    for(const found of result.matches){
     const selected=choices.find(c=>c.id===found.id);
-    if(!selected||matched.some(c=>c.id===found.id)||selected.fingerprint!==found.fingerprint||selected.certificateHash!==found.certificateHash||selected.recipientKey!==found.recipientKey||found.recipientKey!==result.recipientKey)fail('Invalid recipient identity match.');
+    if(!selected||matched.some(c=>c.id===found.id)||selected.fingerprint!==found.fingerprint||selected.certificateHash!==found.certificateHash||selected.recipientKey!==found.recipientKey||(result.recipientKey!=null&&found.recipientKey!==result.recipientKey))fail('Invalid recipient identity match.');
     await assert(selected);matched.push(selected);
    }
    if(!matched.length)fail('No saved YubiKey identity matches this encrypted message. Restore the recipient’s certificate bundle first.');

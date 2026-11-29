@@ -97,6 +97,12 @@ pub fn verify_detached(input:&str)->Result<String,JsValue>{
 // Encryption accepts only public certificates and already-signed packets. The
 // recipient fingerprint and mailbox must match the native trusted selection.
 // Reverify the signature here before wrapping the unchanged packet stream.
+// Production Compose always sends a boolean. Internal single-recipient callers
+// can omit the flag (for example, the standalone hardware self-test).
+fn sender_copy(v: &serde_json::Value) -> Result<bool> {
+    v.get("encryptToSelf").map_or(Ok(false), |flag| flag.as_bool().context("Sender copy flag must be boolean"))
+}
+
 fn encrypt_public(v:&serde_json::Value)->Result<serde_json::Value> {
  use std::io::{Read,Write};
  use pgp::serialize::stream::{Message,Encryptor,Compressor};
@@ -123,10 +129,18 @@ fn encrypt_public(v:&serde_json::Value)->Result<serde_json::Value> {
  // Selection is derived from current certified usages. Prefer hybrid keys
  // within either certificate version; a classical-only contact is explicitly
  // warned about by the UI before any software signing operation.
- let all:Vec<_>=peer.keys().with_policy(&p,None).alive().revoked(false).for_transport_encryption().filter(|k|certificates::encryption_supported(k.key())).collect();
- let has_hybrid=all.iter().any(|k|matches!(k.key().pk_algo(),A::MLKEM768_X25519|A::MLKEM1024_X448));
- let recipients:Vec<_>=all.into_iter().filter(|k|!has_hybrid||matches!(k.key().pk_algo(),A::MLKEM768_X25519|A::MLKEM1024_X448)).collect();
- ensure!(recipients.len()==1,"Exactly one supported recipient required");
+ let mut recipients = Vec::new();
+ let mut fingerprints=std::collections::BTreeSet::new();
+ for cert in [Some(&peer), sender_copy(v)?.then_some(&own)].into_iter().flatten() {
+  let all:Vec<_>=cert.keys().with_policy(&p,None).alive().revoked(false).for_transport_encryption().filter(|k|certificates::encryption_supported(k.key())).collect();
+  let hybrid=|k: A| matches!(k,A::MLKEM768_X25519|A::MLKEM1024_X448);
+  let has_hybrid=all.iter().any(|k|hybrid(k.key().pk_algo()));
+  let mut preferred=all.into_iter().filter(|k|!has_hybrid||hybrid(k.key().pk_algo()));
+  let selected=preferred.next().context("No supported recipient key")?;
+  ensure!(preferred.next().is_none(),"Exactly one supported key per certificate required");
+  // A message addressed to yourself may already name the same encryption subkey.
+  if fingerprints.insert(selected.key().fingerprint()) {recipients.push(selected);}
+ }
  // RustCrypto obtains fresh randomness through getrandom's wasm_js backend;
  // no session key or random seed is supplied by JavaScript or the native host.
  let mut cipher=Vec::new();
@@ -175,8 +189,11 @@ impl VerificationHelper for SessionOpen {
 }
 impl pgp::parse::stream::DecryptionHelper for SessionOpen {
  fn decrypt(&mut self,pk:&[pgp::packet::PKESK],sk:&[pgp::packet::SKESK],hint:Option<pgp::types::SymmetricAlgorithm>,decrypt:&mut dyn FnMut(Option<pgp::types::SymmetricAlgorithm>,&pgp::crypto::SessionKey)->bool)->Result<Option<Cert>> {
-  ensure!(pk.len()==1&&sk.is_empty()&&pk[0].recipient().map(|r|r.aliases(pgp::KeyHandle::from(self.recipient.clone()))).unwrap_or(false),"Recipient mismatch");
-  if self.vault{ensure!(pk[0].version()==6,"Vault recipient version");}
+  ensure!(sk.is_empty(),"Password recipients unsupported");
+  let mut matches=pk.iter().filter(|p|p.recipient().map(|r|r.aliases(pgp::KeyHandle::from(self.recipient.clone()))).unwrap_or(false));
+  let selected=matches.next().context("Recipient mismatch")?;
+  ensure!(matches.next().is_none(),"Ambiguous recipient");
+  if self.vault{ensure!(pk.len()==1&&selected.version()==6,"Vault recipient version");}
   ensure!(hint.map(|a|a==self.algorithm).unwrap_or(true)&&decrypt(Some(self.algorithm),&self.key),"Authentication failed");Ok(None)
  }
 }
@@ -189,8 +206,7 @@ fn decrypt_session_mode(v:&serde_json::Value,vault:bool)->Result<serde_json::Val
  ensure!(format!("{:x}",Sha256::digest(&cipher))==field(v,"cipherHash")?,"Ciphertext binding mismatch");
  // This public export can be called directly, so require authenticated data
  // here too rather than relying only on the split-phase recipient parser.
- let pile=pgp::PacketPile::from_bytes(&cipher)?;let packets:Vec<_>=pile.children().collect();
- ensure!(packets.len()==2&&matches!(packets[0],pgp::Packet::PKESK(_))&&matches!(packets[1],pgp::Packet::SEIP(_)),"One PKESK and authenticated SEIPD required");
+ decryption::envelope(&cipher)?;
  let code=v["algorithm"].as_u64().context("Algorithm required")?;ensure!(code<=255,"Invalid algorithm");
  let algorithm=S::from(code as u8);ensure!(matches!(algorithm,S::AES128|S::AES192|S::AES256),"AES required");
  let key:pgp::crypto::SessionKey=B64.decode(field(v,"sessionKey")?)?.into();

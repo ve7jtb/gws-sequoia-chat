@@ -83,7 +83,8 @@ self.onmessage = async ({data}) => {
       const encrypted = JSON.parse(encrypt_signed(JSON.stringify({
         senderCertificate: signed.senderCertificate, signed: signed.signed, payload: signed.payload,
         recipientCertificate: material.recipientCertificate,
-        recipientFingerprint: material.recipientFingerprint, recipientEmail: material.recipientEmail
+        recipientFingerprint: material.recipientFingerprint, recipientEmail: material.recipientEmail,
+        encryptToSelf: material.encryptToSelf
       })));
       stage = 'done'; material = componentRequest = undefined;
       self.postMessage({type: 'complete', requestId, cipher: encrypted.cipher});

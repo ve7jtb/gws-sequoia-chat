@@ -1085,15 +1085,21 @@ struct Envelope {
 }
 fn envelope(cipher: &[u8], cert: &Certificate) -> Result<Envelope> {
     let p = packets(&unarmor(cipher)?)?;
-    ensure!(
-        p.len() == 2 && p[0].tag == 1 && [18, 20].contains(&p[1].tag),
-        "One hybrid envelope"
-    );
-    let mut r = Reader::new(&p[0].body);
-    ensure!(
-        r.byte()? == 3 && r.take(8)? == &fpr(&cert.recipient)[..8] && r.byte()? == 8,
-        "V5 recipient mismatch"
-    );
+    let (payload, recipients) = p.split_last().context("Protected payload required")?;
+    ensure!(!recipients.is_empty() && recipients.len() <= 16 && [18, 20].contains(&payload.tag), "Bounded v5 envelope");
+    let mut seen = std::collections::BTreeSet::new();
+    let mut selected = None;
+    for packet in recipients {
+        let mut reader = Reader::new(&packet.body);
+        ensure!(packet.tag == 1 && reader.byte()? == 3, "Named v5 recipient packet required");
+        let id = reader.take(8)?;
+        ensure!(id.iter().any(|byte| *byte != 0) && seen.insert(id), "Duplicate or hidden v5 recipient");
+        if id == &fpr(&cert.recipient)[..8] {
+            ensure!(reader.byte()? == 8, "V5 recipient algorithm mismatch");
+            selected = Some(reader);
+        }
+    }
+    let mut r = selected.context("V5 recipient mismatch")?;
     let bits = r.number(2)?;
     let point = r.take(32)?.to_vec();
     ensure!(
@@ -1110,7 +1116,7 @@ fn envelope(cipher: &[u8], cert: &Certificate) -> Result<Envelope> {
         point,
         ct,
         wrapped: r.take(40)?.to_vec(),
-        payload: p[1].clone(),
+        payload: payload.clone(),
     })
 }
 pub(crate) fn encrypt_signed(v: &Value) -> Result<Value> {
@@ -1133,6 +1139,21 @@ pub(crate) fn encrypt_signed(v: &Value) -> Result<Value> {
         checked["signatures"][0]["status"] == "valid",
         "Valid v5 signature required"
     );
+    // Generate one content key, then independently encapsulate it to each
+    // distinct encryption subkey. The encrypted packet body is written once.
+    let session = Zeroizing::new(random::<32>()?);
+    let mut cipher = wrap_recipient(&peer, &session)?;
+    if super::sender_copy(v)? {
+        let own = certificate(&dec(v, "senderCertificate", 65536)?)?;
+        if fpr(&peer.recipient) != fpr(&own.recipient) {
+            cipher.extend(wrap_recipient(&own, &session)?);
+        }
+    }
+    cipher.extend(seal_payload(&signed, &session[..])?);
+    ensure!(cipher.len() <= LIMIT, "Ciphertext bound");
+    Ok(json!({"cipher":B64.encode(cipher)}))
+}
+fn wrap_recipient(peer: &Certificate, session: &[u8; 32]) -> Result<Vec<u8>> {
     let seed = Zeroizing::new(random::<32>()?);
     let x = x25519_dalek::StaticSecret::from(*seed);
     let point = x25519_dalek::PublicKey::from(&x).to_bytes();
@@ -1153,14 +1174,13 @@ pub(crate) fn encrypt_signed(v: &Value) -> Result<Value> {
         &ct,
         &fpr(&peer.recipient),
     )?;
-    let session = Zeroizing::new(random::<32>()?);
     let protected: pgp::crypto::mem::Protected = kek.as_slice().into();
     let wrapped = pgp::crypto::ecdh::aes_key_wrap(
         pgp::types::SymmetricAlgorithm::AES256,
         &protected,
         &pgp::crypto::mem::Protected::from(&session[..]),
     )?;
-    let pkesk = frame(
+    Ok(frame(
         1,
         &cat(&[
             &[3],
@@ -1172,10 +1192,7 @@ pub(crate) fn encrypt_signed(v: &Value) -> Result<Value> {
             &[9, wrapped.len() as u8],
             &wrapped,
         ]),
-    );
-    let cipher = cat(&[&pkesk, &seal_payload(&signed, &session[..])?]);
-    ensure!(cipher.len() <= LIMIT, "Ciphertext bound");
-    Ok(json!({"cipher":B64.encode(cipher)}))
+    ))
 }
 pub(crate) fn prepare_decryption(v: &Value) -> Result<Value> {
     ensure!(!has_decryption(), "Decryption pending");
@@ -1265,7 +1282,7 @@ pub(crate) fn match_recipients(v: &Value) -> Result<Value> {
     let candidates = v["candidates"].as_array().context("Candidates")?;
     ensure!(candidates.len() <= 16, "Candidate bound");
     let mut matches = Vec::new();
-    let mut recipient = Value::Null;
+    let mut bindings = std::collections::BTreeMap::new();
     let mut ids = std::collections::BTreeSet::new();
     for item in candidates {
         exact(item, &["id", "certificate"])?;
@@ -1286,11 +1303,14 @@ pub(crate) fn match_recipients(v: &Value) -> Result<Value> {
             continue;
         }
         let info = inspect(&raw)?;
-        recipient = info["recipientKey"].clone();
+        let full = fpr(&c.recipient);
+        if let Some(previous) = bindings.insert(full[..8].to_vec(), full.clone()) {
+            ensure!(previous == full, "Ambiguous v5 recipient key ID");
+        }
         matches.push(json!({"id":id,"fingerprint":info["fingerprint"],"certificateHash":info["certificateHash"],"signingFingerprint":info["signingFingerprint"],"recipientKey":info["recipientKey"],"emails":info["emails"]}));
     }
     Ok(
-        json!({"cipherHash":format!("{:x}",Sha256::digest(&cipher)),"recipientKey":recipient,"matches":matches}),
+        json!({"cipherHash":format!("{:x}",Sha256::digest(&cipher)),"recipientKey":super::decryption::common_recipient(&matches),"matches":matches}),
     )
 }
 

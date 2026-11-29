@@ -10,6 +10,14 @@ import {createComposeReviews} from '../app/compose-review.js';
 import {b64,bytes64,readMessage} from '../app/message-mime.js';
 import {signAndEncrypt} from '../app/signing-session.js';
 
+function createWorker(){
+ const thread=new Worker(new URL('./signing-worker-node.mjs',import.meta.url));
+ const worker={postMessage:value=>thread.postMessage(value),terminate:()=>thread.terminate()};
+ thread.on('message',data=>worker.onmessage({data}));
+ thread.on('error',error=>worker.onerror(error));
+ return worker;
+}
+
 test('attachment limits are checked across both sources and stale or cancelled reads wipe plaintext',async()=>{
  const controller=new AbortController(),{signal}=controller;
  const local={id:'local',name:'letter.txt',size:1};
@@ -54,15 +62,11 @@ test('Local files produces a verified OpenPGP bundle offline and reimports its e
  },{email:recipient,certificate:peer.public.certificate,fingerprint:peer.public.fingerprint},{
   account:sender,subject,service,space:service,identity:{provider:'software',profile:'level3',version:6,pqSigning:true},
  });
+ assert.equal(material.encryptToSelf,true);
  const attachments=await readAttachments([],[local],store,signal);
  const {cipher}=await signAndEncrypt(material,{sender,recipient,subject,body:'The requested file is attached.',attachments},
   ({review,...request})=>call(wasm.software_sign,{encryptedSecret:own.encryptedSecret,password,request}),{
-   signal,createWorker(){
-    const thread=new Worker(new URL('./signing-worker-node.mjs',import.meta.url));
-    const worker={postMessage:value=>thread.postMessage(value),terminate:()=>thread.terminate()};
-    thread.on('message',data=>worker.onmessage({data}));thread.on('error',error=>worker.onerror(error));
-    return worker;
-   },
+   signal,createWorker,
   });
  await reviews.complete(review,cipher);
  assert.deepEqual(await reviews.exportPgp(review,sender,true),{cipher});
@@ -82,4 +86,44 @@ test('Local files produces a verified OpenPGP bundle offline and reimports its e
  const imported=await store.add(new File([bytes64(verified.attachments[0].data)],name));
  assert.deepEqual((await store.open(imported)).plain,plain);
  assert.equal(rows.get(imported).fileBox.size,plain.length+16);
+});
+
+test('sender copies decrypt for the sender and peer in v6, v4 and LibrePGP v5',async()=>{
+ await wasm.default({module_or_path:await readFile(new URL('../app/wasm/sequoia_iwa_verify_bg.wasm',import.meta.url))});
+ const call=(fn,input)=>JSON.parse(fn(JSON.stringify(input)));
+ const password='Disposable sender-copy fixture',sender='sender@example.invalid',recipient='recipient@example.invalid';
+ const generate=(email,profile)=>call(wasm.software_generate,{profile,email,name:'Sender copy fixture',password});
+ const seal=(own,peer,recipient,encryptToSelf)=>signAndEncrypt({
+  review:'b'.repeat(48),senderCertificate:own.public.certificate,signingFingerprint:own.public.signingFingerprint,
+  recipientEmail:recipient,recipientCertificate:peer.public.certificate,recipientFingerprint:peer.public.fingerprint,
+  senderEmail:sender,subject:'Sender copy',service:'Gmail',softwareProfile:own.public.profile,encryptToSelf,
+ },{sender,recipient,subject:'Sender copy',body:'One payload',attachments:[]},
+  ({review,...request})=>call(wasm.software_sign,{encryptedSecret:own.encryptedSecret,password,request}),{createWorker});
+
+ const match=(cipher,keys)=>call(wasm.match_recipients,{cipher,candidates:keys.map((key,i)=>({id:String(i),certificate:key.public.certificate}))});
+ const open=(cipher,key)=>{
+  const request=call(wasm.prepare_decryption,{requestId:'C'.repeat(64),cipher,recipientCertificate:key.public.certificate,
+   recipientKey:key.public.recipientKey,purpose:'message'});
+  return call(wasm.finalize_decryption,call(wasm.software_decapsulate,{encryptedSecret:key.encryptedSecret,password,request}));
+ };
+ const v6=generate(sender,'level3');
+ for(const [own,profile] of [[v6,'level3'],[v6,'level3-v4-classical'],[generate(sender,'level3-v4-hybrid'),'level3-v4-hybrid'],[generate(sender,'level3-v5-hybrid'),'level3-v5-hybrid']]){
+  const peer=generate(recipient,profile);
+  const {cipher}=await seal(own,peer,recipient,true);
+  assert.deepEqual(match(cipher,[own,peer]).matches.map(item=>item.id),['0','1']);
+  const opened=open(cipher,own);
+  assert.equal(opened.raw,open(cipher,peer).raw);
+  const policy={certificates:[own.public.certificate],bindings:[{email:sender,fingerprint:own.public.fingerprint}],saved:[]};
+  const packet={...opened,expectedEmail:sender,expectedFingerprint:own.public.fingerprint,recipient:sender};
+  const verify=input=>call(wasm.verify_detached,input);
+  assert.equal((await readMessage({...packet,ownCopy:true},policy,verify)).text.trim(),'One payload');
+  await assert.rejects(readMessage(packet,policy,verify),/recipient/);
+ }
+ const peer=generate(recipient,'level3');
+ const {cipher}=await seal(v6,peer,recipient,false);
+ assert.deepEqual(match(cipher,[v6,peer]).matches.map(item=>item.id),['1']);
+ assert.throws(()=>open(cipher,v6));
+ const {cipher:self}=await seal(v6,v6,sender,true);
+ assert.equal(match(self,[v6]).matches.length,1);
+ assert.ok(open(self,v6).raw);
 });
