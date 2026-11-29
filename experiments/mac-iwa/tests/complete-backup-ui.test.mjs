@@ -5,9 +5,9 @@ import vm from 'node:vm';
 import {createBackupDrive, DRIVE_SCOPE} from '../app/backup-drive.js';
 
 const source=readFileSync(new URL('../app/backup-ui.js',import.meta.url),'utf8');
-function backupPage(){
+function backupPage({hasVault=true,pending=false}={}){
  const nodes=new Map(),events=new Map(),downloads=[],uploads=[];
- let unlocked=true,captures=0,revision=1,uploadStatus=200;
+ let unlocked=hasVault&&!pending,captures=0,revision=1,uploadStatus=200;
  const node=id=>{
   if(!nodes.has(id))nodes.set(id,{value:'',options:[],hidden:true,disabled:true,textContent:'',
    closest(){return this;},before(){},after(){},append(o){this.options.push(o);this.value||=o.value;},
@@ -16,14 +16,18 @@ function backupPage(){
   });
   return nodes.get(id);
  };
- const drive=createBackupDrive({fetcher:async(_url,options)=>{
-  assert.equal(options.method,'POST');
-  uploads.push(options.body);
-  return Response.json({id:'test-backup',name:'backup.encrypted.json'},{status:uploadStatus});
+ const drive=createBackupDrive({fetcher:async(url,options)=>{
+  if(options.method==='POST'){
+   uploads.push(options.body);
+   return Response.json({id:'test-backup',name:'backup.encrypted.json'},{status:uploadStatus});
+  }
+  if(url.endsWith('?alt=media'))return Response.json({format:'sequoia-complete-backup',version:2,cipher:'existing-backup'});
+  assert.match(url,/\/drive\/v3\/files\?/);
+  return Response.json({files:[{id:'test-backup',name:'backup.encrypted.json',modifiedTime:'2026-11-29'}]});
  }});
  const deps={
   Vault:class{lock(){}},
-  load:async()=>({}), evaluate(){}, extensionRp(){},
+  load:async()=>hasVault?{}:null, evaluate(){}, extensionRp(){},
   capture:async()=>{captures++;return {revision};}, digest:async value=>JSON.stringify(value),
   browserStorage:()=>({}), recoveryVault:()=>({}), PENDING:'pending',
   createBackupDrive:()=>drive, DRIVE_SCOPE,
@@ -32,14 +36,15 @@ function backupPage(){
   backupVaultSession:{unlocked:()=>unlocked,async create(snapshot){
    return {format:'sequoia-complete-backup',version:2,cipher:'sealed-revision-'+snapshot.revision};
   }},
-  backupUnlockChoices:()=>({methods:[],selected:null}),
+  backupUnlockChoices:record=>record?{methods:[{id:'test-method'}],selected:'test-method'}:{methods:[],selected:null},
+  detailedUnlockMethodLabel:()=> 'Test unlock method',
   createVaultPresenceMonitor:()=>({stop(){}}),
  };
  const window={addEventListener:(name,fn)=>events.set(name,fn)};
  vm.runInNewContext(source.replace(/^import .*;$/gm,''),{...deps,window,
   document:{getElementById:node,createElement:node,createComment(){},addEventListener(){}},
   history:{replaceState(){}},location:{origin:'isolated-app://test'},
-  localStorage:{getItem:()=>null},
+  localStorage:{getItem:key=>pending&&key==='pending'?'restore-digest':null},
   Blob,AbortController,URL,setTimeout(){},clearTimeout(){},
  });
  return {window,node:id=>node('backup-'+id),downloads,uploads,captures:()=>captures,
@@ -52,6 +57,8 @@ test('connected Drive can create and upload a fresh verified backup without a lo
  const p=backupPage(),upload=p.node('upload');
  await p.window.openEncryptedBackup();
  assert.equal(upload.disabled,true);
+ assert.equal(p.node('create-options').hidden,false);
+ assert.equal(p.node('upload-options').hidden,false);
  await p.node('connect').onclick();
  assert.equal(upload.disabled,false);
  assert.equal(p.captures(),0);
@@ -83,4 +90,38 @@ test('Drive authentication failure offers reconnect and retains the verified loc
  assert.match(p.node('drive-status').textContent,/sign-in expired.*Reconnect/);
  assert.equal(p.node('upload').disabled,true);
  assert.equal(p.node('save').disabled,false);
+});
+
+test('first-run restore offers to load a Drive backup without creating or saving one',async()=>{
+ const p=backupPage({hasVault:false});
+ await p.window.openEncryptedBackup();
+ assert.equal(p.node('title').textContent,'Restore from encrypted backup');
+ assert.equal(p.node('create-options').hidden,true);
+ assert.equal(p.node('upload-options').hidden,true);
+ assert.equal(p.node('source-unlock').hidden,true);
+ assert.equal(p.node('restore-intro').hidden,false);
+ assert.equal(p.node('save').disabled,true);
+
+ await p.node('connect').onclick();
+ assert.equal(p.node('list').disabled,false);
+ assert.equal(p.node('upload').disabled,true);
+ await p.node('list').onclick();
+ assert.equal(p.node('download').disabled,false);
+ assert.equal(p.node('download').textContent,'Load selected backup for restore');
+ await p.node('download').onclick();
+ assert.equal(p.node('verify').disabled,false);
+ assert.equal(p.node('save').disabled,true);
+ assert.equal(p.node('drive-status').textContent,'Backup loaded for restore.');
+ assert.equal(p.captures(),0);
+ assert.deepEqual(p.downloads,[]);
+ assert.deepEqual(p.uploads,[]);
+});
+
+test('interrupted restore keeps backup creation hidden even after a vault record was written',async()=>{
+ const p=backupPage({pending:true});
+ await p.window.openEncryptedBackup();
+ assert.equal(p.node('create-options').hidden,true);
+ assert.equal(p.node('upload-options').hidden,true);
+ assert.equal(p.node('back').disabled,true);
+ assert.match(p.node('status').textContent,/Finish the interrupted restore/);
 });
