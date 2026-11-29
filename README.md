@@ -4,6 +4,12 @@ The IWA uses Web Smart Card for YubiKey operations. The browser extension
 handles Google OAuth and Chat attachments only.
 [Supported IWA hardware and vault paths](experiments/mac-iwa/README.md#web-smart-card-replaces-the-native-helper)
 
+**IWA 0.20.79 passed encrypted draft recovery on macOS Chromium.**
+Removing **SN# 41088108** locked the vault and closed the editor. After
+unlocking, the editor recovered the unsaved draft. Typing in a connected
+SSH terminal resets the five-minute inactivity timer.
+[Mac draft recovery test](experiments/mac-iwa/README.md#macos-encrypted-draft-recovery-02079-testing)
+
 **IWA 0.20.78 passed the alternate PIV auto-lock test on macOS Chromium.**
 Local files showed **SN# 41088008**, the key that unlocked the vault.
 Removing **SN# 41088108** left the vault open. Removing SN# 41088008

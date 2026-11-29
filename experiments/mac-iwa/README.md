@@ -3092,6 +3092,20 @@ additions were still present with their original Markdown markers. The
 editor still showed **Unsaved changes** and offered **Save encrypted**.
 [Signed 0.20.78 Testing release](https://github.com/ve7jtb/gws-sequoia-chat/releases/tag/iwa-v0.20.78)
 
+#### macOS encrypted draft recovery (0.20.79 Testing)
+
+The Mac IWA saved a sample Markdown edit as an encrypted draft. Removing
+the unlock key, **SN# 41088108**, closed the editor and returned the app
+to login. The app reported that SCP11b could not verify the key for 30 seconds.
+After reconnecting the key and unlocking the vault, reopening the file
+recovered the exact unsaved text. The saved original stayed unchanged.
+
+Typing in a connected SSH terminal resets the five-minute vault inactivity
+timer. Automated tests verified that terminal input counts as activity and
+that remote output and protocol replies do not. The removal check and draft
+recovery ran on the Mac.
+[Signed 0.20.79 Testing release](https://github.com/ve7jtb/gws-sequoia-chat/releases/tag/iwa-v0.20.79)
+
 #### Chromebook Google Drive restore with hybrid PIV (0.20.68 Testing)
 
 The Chromebook restored the complete encrypted Google Drive backup over Web
