@@ -2,7 +2,7 @@
 // refresh token, storage API, or arbitrary URLs/scopes from the caller.
 const GOOGLE_CLIENT='543645939161-955igu4ma7c0hqnmhvnhik24vhjdtj41.apps.googleusercontent.com';
 const GOOGLE_SCOPE='https://www.googleapis.com/auth/gmail.readonly';
-const GOOGLE_SCOPES=[GOOGLE_SCOPE,'gmail.send','chat.spaces.readonly','chat.messages.readonly','chat.messages.create'].map(s=>s.startsWith('https:')?s:'https://www.googleapis.com/auth/'+s);
+const GOOGLE_SCOPES=[GOOGLE_SCOPE,'gmail.send','chat.spaces.readonly','chat.messages.readonly','chat.messages.create','drive.file'].map(s=>s.startsWith('https:')?s:'https://www.googleapis.com/auth/'+s);
 function parseGoogleReply(raw,redirect,state,required=[GOOGLE_SCOPE]){
  const u=new URL(raw),expected=new URL(redirect);
  if(u.origin!==expected.origin||u.pathname!==expected.pathname||u.search)throw Error('callback');

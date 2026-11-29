@@ -11,10 +11,10 @@ async function verifySignature(certificate,{payload,signature,expected}){
   throw Error('Expected one valid hybrid signature from the selected backup signer.');
 }
 
-export function initializeFileBackup({window,document,transport,connect,identities,selectSigner,refreshFiles}){
+export function initializeFileBackup({window,document,transport,identities,selectSigner,refreshFiles}){
  const $=id=>document.getElementById('local-backup-'+id);
  let operation=null,verified=null,opened=null,pageToken='';
- const controls=['connect','create','export-signer','list','more','review','unlock','restore','signer','piv-only','index','methods','files','source-cert','source-fingerprint'];
+ const controls=['create','export-signer','list','more','review','unlock','restore','signer','piv-only','index','methods','files','source-cert','source-fingerprint'];
  const say=message=>{$('status').textContent=message;};
  function forget(){
   opened?.close();opened=null;verified=null;
@@ -64,10 +64,6 @@ export function initializeFileBackup({window,document,transport,connect,identiti
   pageToken=result.nextPageToken||'';
   say($('index').options.length?'Choose a backup to verify.':'No complete Local files backups found.');
  }
- $('connect').onclick=()=>run(async signal=>{
-  await connect($('auth'),signal);
-  signal.throwIfAborted();await list(false,signal);
- });
  $('list').onclick=()=>run(signal=>list(false,signal));
  $('more').onclick=()=>run(signal=>list(true,signal));
  $('create').onclick=()=>{

@@ -1,3 +1,5 @@
+import {createDriveFiles} from './drive-files.js';
+import {createBackupDrive} from './backup-drive.js';
 import {createSession} from './google-session.js';
 import {b64,bytes64,envelope,LIMIT} from './message-mime.js';
 const GMAIL='https://gmail.googleapis.com',CHAT='https://chat.googleapis.com';
@@ -136,6 +138,14 @@ export function createTransport(session){
  return {handles:op=>routes.has(op),login:expected=>session.login(expected),clear:()=>session.clear(),async call(...args){if(running)throw Error('A Google operation is already running.');running=true;try{return await perform(...args);}finally{running=false;}}};
 }
 if(typeof window!=='undefined'){
- const transport=createTransport(createSession());window.googleTransport=transport;
+ const notify=account=>window.dispatchEvent(new CustomEvent('iwa-google-account',{detail:account}));
+ const drive=createDriveFiles({gate:()=>window.vaultGate()});
+ const backupDrive=createBackupDrive();
+ const session=createSession({
+  onVerified:(grant,account)=>{drive.connect(grant);backupDrive.connect(grant);notify(account);},
+  onClear:()=>{drive.clear();backupDrive.disconnect();notify('');}
+ });
+ const transport=createTransport(session);
+ window.googleTransport={...transport,drive,backupDrive};
  window.addEventListener('iwa-vault-locked',()=>transport.clear());window.addEventListener('pagehide',()=>transport.clear());
 }

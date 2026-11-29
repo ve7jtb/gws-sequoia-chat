@@ -27,7 +27,7 @@ test('Drive uploads only ciphertext and downloads identical packet bytes',async(
  const f=fixture();await f.drive.upload(cipher);assert.equal(await f.drive.download('file_123'),cipher);
  assert.equal((await f.drive.list()).files.length,1);assert.match(decodeURIComponent(f.requests.at(-1).url),/sequoiaOpenPgp/);
  await assert.rejects(f.drive.download('../outside'));await assert.rejects(f.drive.upload(btoa('plaintext private.txt')));
- f.expire();await assert.rejects(f.drive.list(),/Connect/);
+ f.expire();await assert.rejects(f.drive.list(),/Sign in to Google/);
 });
 test('requires drive.file; lock and redirect/session changes fail closed',async()=>{
  const f=fixture();assert.throws(()=>f.drive.connect({...session,scope:'https://www.googleapis.com/auth/drive'}));

@@ -22,7 +22,7 @@ export function createDriveFiles({fetcher=fetch,clock=()=>Date.now(),gate=()=>{}
  function clear(){epoch++;token='';expires=0;for(const c of active)c.abort();active.clear();}
  function connect(session){clear();gate();if(!session?.scope?.split(' ').includes(DRIVE_SCOPE)||typeof session.token!=='string'||!session.token||!Number.isFinite(session.expiresIn)||session.expiresIn<=0)throw Error('drive.file permission required');token=session.token;expires=clock()+session.expiresIn*1000;}
  function assertConnected(){
-  gate();if(!token||clock()>=expires){clear();throw Error('Connect Google Drive first');}
+  gate();if(!token||clock()>=expires){clear();throw Error('Sign in to Google from the workspace to use Drive');}
  }
  async function request(path,{json=true,limit=LIMIT,location=false,signal,...options}={}){
   assertConnected();

@@ -16,7 +16,8 @@ const workerPath='/decryption-worker.js';
 const workerPolicy=globalThis.trustedTypes?.createPolicy('sequoia-backup-decryption-worker',{
  createScriptURL:url=>{if(url!==workerPath)throw Error('Unexpected backup worker');return url;}
 });
-const el=id=>document.getElementById('backup-'+id),storage=browserStorage(),drive=createBackupDrive();
+const el=id=>document.getElementById('backup-'+id),storage=browserStorage(),restoreDrive=createBackupDrive();
+let drive=restoreDrive;
 const screen=el('screen'),application=document.getElementById('application-screen');
 let verificationVault=new Vault(),source,restoreOnly=true,restoreSource=null;
 const security=['secure-yubikey-connection','secure-yubikey-beta','secure-yubikey-status'].map((id,index)=>{
@@ -40,6 +41,7 @@ window.openEncryptedBackup=async()=>{
  const pending=!!localStorage.getItem(PENDING);
  // Keep a first-run or recovery visit focused on restoring through completion.
  restoreOnly=!source||pending;
+ drive=restoreOnly?restoreDrive:window.googleTransport.backupDrive;
  methods(source,'source-methods');updateSourceActions();
  if(pending)tell('Finish the interrupted restore with the same encrypted backup.');
  else tell(!restoreOnly&&backupVaultSession?.unlocked()?'Using your unlocked vault for backup.':'');
@@ -64,7 +66,7 @@ document.addEventListener('visibilitychange',()=>{if(!document.hidden)void verif
 document.addEventListener('freeze',()=>{if(verificationPresence.serial)clearBackup();});
 function clear(){verificationPresence.stop();el('restore-success').hidden=true;el('restore').textContent='Restore into empty instance';box=null;review=null;verificationVault.lock();el('restore').disabled=true;el('save').disabled=true;tellLocal('');tellVerify('');el('review').textContent='';el('approve').checked=false;methods(null);}
 function disconnect(){
- controller?.abort();controller=null;drive.disconnect();el('auth').hidden=true;
+ controller?.abort();controller=null;restoreDrive.disconnect();el('auth').hidden=true;
  page='';el('files').replaceChildren();el('more').hidden=true;
  updateSourceActions();
 }
@@ -115,12 +117,13 @@ function updateSourceActions(){
  el('create-options').hidden=!canManage;
  el('upload-options').hidden=!canManage;
  el('drive-help').textContent=driveRestore?'Sign in to the Google account where the backup is stored.':
-  'Connect with the Google account where you want to save a backup.';
+  'Backups use the Google account connected to this workspace.';
  el('source-unlock').hidden=!canManage||pending||unlocked;
  const connected=drive.connected();
  const canCreate=canManage&&!busy&&!pending&&unlocked;
  el('export').disabled=!canCreate;
  el('back').disabled=pending||busy;
+ el('connect').hidden=drive!==restoreDrive;
  el('connect').disabled=busy;
  el('connect').textContent=connected?'Reconnect Google Drive':'Connect Google Drive';
  el('upload').disabled=!canCreate||!connected;
@@ -128,7 +131,7 @@ function updateSourceActions(){
  el('more').disabled=busy||!connected||!driveRestore;
  el('download').disabled=busy||!driveRestore||!connected||!el('files').value;
  el('verify').disabled=busy||!restoreSource||!box||!el('methods').value;
- el('drive-connection').textContent=!connected?'Google Drive is disconnected. Connect it on this page.':
+ el('drive-connection').textContent=!connected?(drive===restoreDrive?'Google Drive is disconnected. Connect it on this page.':'Sign in to Google from the workspace to use Drive.'):
   driveRestore?'Google Drive is connected. List backups to choose one to restore.':
   !unlocked?'Google Drive is connected. Unlock the source vault to create and upload a backup.':
   'Google Drive is connected. Encrypted backups go to My Drive in the account you signed in with.';
@@ -281,6 +284,7 @@ function chooseRestoreSource(next){
  if(busy)return;
  // Clear the staged archive, unlock and Drive session before switching sources.
  restoreSource=next;
+ drive=next||restoreOnly?restoreDrive:window.googleTransport.backupDrive;
  clearBackup();
  if(next==='drive')return connectDrive();
  // Open from the button's click event so Chrome grants user activation.

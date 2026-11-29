@@ -272,7 +272,8 @@ test('Drive download stages ciphertext locally and reuses trusted recipient matc
  for(const software of [false,true]){
   const a=application({software});a.node('drive-files-list').value='synthetic_file';
   a.context.driveArg={download:async id=>{assert.equal(id,'synthetic_file');return 'c3ludGhldGljIGNpcGhlcg==';},clear(){}};
-  vm.runInContext('driveClient=driveArg;',a.context);
+  a.context.window.googleTransport={drive:a.context.driveArg};
+  a.context.window.vaultIsUnlocked=()=>true;
   await a.context.driveDownload(true);
   assert.equal(a.pendingLocal().cipher,'c3ludGhldGljIGNpcGhlcg==');assert.equal(a.node('open').open,true);
   assert.equal(a.native.length,0);assert.equal(a.softwareCalls.length,0);
@@ -281,7 +282,8 @@ test('Drive download stages ciphertext locally and reuses trusted recipient matc
 });
 test('Drive download completion after lock cannot display or stage ciphertext',async()=>{
  const a=application(),pending=deferred();a.node('drive-files-list').value='synthetic_file';
- a.context.driveArg={download:()=>pending.promise,clear(){}};vm.runInContext('driveClient=driveArg;',a.context);
+ a.context.driveArg={download:()=>pending.promise,clear(){}};a.context.window.googleTransport={drive:a.context.driveArg};
+  a.context.window.vaultIsUnlocked=()=>true;
  const opening=a.context.driveDownload(true);await Promise.resolve();a.lock();pending.resolve('c3ludGhldGljIGNpcGhlcg==');
  await assert.rejects(opening);assert.equal(a.pendingLocal(),null);assert.equal(a.node('open').open,false);assert.equal(a.native.length,0);
 });

@@ -16,7 +16,7 @@ function backupPage({hasVault=true,pending=false,beforeLoad=async()=>{},beforeVe
   });
   return nodes.get(id);
  };
- const drive=createBackupDrive({fetcher:async(url,options)=>{
+ const fetcher=async(url,options)=>{
   if(options.method==='POST'){
    uploads.push(options.body);
    return Response.json({id:'test-backup',name:'backup.encrypted.json'},{status:uploadStatus});
@@ -27,7 +27,8 @@ function backupPage({hasVault=true,pending=false,beforeLoad=async()=>{},beforeVe
   }
   assert.match(url,/\/drive\/v3\/files\?/);
   return Response.json({files:[{id:'test-backup',name:'backup.encrypted.json',modifiedTime:'2026-11-29'}]});
- }});
+ };
+ const drive=createBackupDrive({fetcher});
  const methods=[{id:'test-method',type:'prf',binding:{}}];
  const deps={
   Vault:class{lock(){this.unlocked=false;}},
@@ -50,7 +51,10 @@ function backupPage({hasVault=true,pending=false,beforeLoad=async()=>{},beforeVe
   detailedUnlockMethodLabel:()=> 'Test unlock method',
   createVaultPresenceMonitor:()=>({stop(){},start(){},check(){}}),
  };
- const window={addEventListener:(name,fn)=>events.set(name,fn)};
+ // The signed-in workspace and pre-login restore own separate Drive clients.
+ const sharedDrive=createBackupDrive({fetcher});
+ if(unlocked)sharedDrive.connect({scope:DRIVE_SCOPE,token:'workspace-token',expiresIn:3600});
+ const window={googleTransport:{backupDrive:sharedDrive},addEventListener:(name,fn)=>events.set(name,fn)};
  vm.runInNewContext(source.replace(/^import .*;$/gm,''),{...deps,window,
   document:{getElementById:node,createElement:node,createComment(){},addEventListener(){}},
   history:{replaceState(){}},location:{origin:'isolated-app://test'},
@@ -59,17 +63,17 @@ function backupPage({hasVault=true,pending=false,beforeLoad=async()=>{},beforeVe
  });
  return {window,node:id=>node('backup-'+id),downloads,uploads,filePicks,captures:()=>captures,
   revision:n=>{revision=n;},uploadStatus:n=>{uploadStatus=n;},
-  lock(){unlocked=false;events.get('iwa-vault-locked')();},
+  lock(){unlocked=false;sharedDrive.disconnect();events.get('iwa-vault-locked')();},
  };
 }
 
 test('connected Drive can create and upload a fresh verified backup without a local export',async()=>{
  const p=backupPage(),upload=p.node('upload');
  await p.window.openEncryptedBackup();
- assert.equal(upload.disabled,true);
+ assert.equal(upload.disabled,false);
  assert.equal(p.node('create-options').hidden,false);
  assert.equal(p.node('upload-options').hidden,false);
- await p.node('connect').onclick();
+ assert.equal(p.node('connect').hidden,true);
  assert.equal(upload.disabled,false);
  assert.equal(p.captures(),0);
  await upload.onclick();
@@ -93,7 +97,7 @@ test('connected Drive can create and upload a fresh verified backup without a lo
 test('Drive authentication failure offers reconnect and retains the verified local download',async()=>{
  const p=backupPage();
  await p.window.openEncryptedBackup();
- await p.node('connect').onclick();
+ assert.equal(p.node('connect').hidden,true);
  p.uploadStatus(401);
  await p.node('upload').onclick();
  assert.equal(p.uploads.length,1);
@@ -177,7 +181,7 @@ test('Drive load and verification show progress and confirm each successful step
 test('the backup page reconnects through the same button and clears the old session first',async()=>{
  const signIn=Promise.withResolvers();
  let attempts=0;
- const p=backupPage({beforeSignIn:()=>{if(++attempts===2)return signIn.promise;}});
+ const p=backupPage({hasVault:false,beforeSignIn:()=>{if(++attempts===2)return signIn.promise;}});
  await p.window.openEncryptedBackup();
  const button=p.node('connect');
  assert.equal(button.textContent,'Connect Google Drive');

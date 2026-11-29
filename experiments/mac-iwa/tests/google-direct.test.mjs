@@ -284,3 +284,21 @@ test('Drive preparation selects a Drive-only review without requesting mail scop
  const result=await transport.call('chat-drive-prepare',{identity:identity.id,contact:'trusted',subject:'Encrypted file'},async(_op,data)=>({identity:data.identity}),context);
  assert.equal(result.service,'Drive');assert.equal(result.space,'Drive');assert.equal(result.account,identity.email);
 });
+
+test('workspace shares Drive access only after verifying the account and clears it on sign-out',async()=>{
+ let granted=null,expectedEmail='different@example.org';
+ const session=createSession({
+  unlocked:()=>true,connect:port,fetcher:async()=>Response.json({emailAddress:expectedEmail}),
+  onVerified:(grant,account)=>{granted={grant,account};},onClear:()=>{granted=null;}
+ });
+ try{
+  await assert.rejects(session.login('test@example.org'),/does not match/);
+  assert.equal(granted,null);
+  expectedEmail='test@example.org';
+  await session.login(expectedEmail);
+  assert.equal(granted.account,expectedEmail);
+  assert.ok(granted.grant.scope.split(' ').includes('https://www.googleapis.com/auth/drive.file'));
+  assert.ok(granted.grant.expiresIn>0);
+ }finally{session.clear();}
+ assert.equal(granted,null);
+});

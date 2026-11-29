@@ -24,6 +24,10 @@ function application(savedEmail){
   classList:{toggle(){},remove(){}},addEventListener(name,fn){this.listeners.set(name,fn);},replaceChildren(){this.options=[];this.value='';},
   append(child){this.options.push(child);if(this.options.length===1)this.value=child.value;},close(){this.open=false;},showModal(){this.open=true;}};}
  const node=id=>{if(!nodes.has(id)){const e=element();if(id==='transport')e.value='mail';nodes.set(id,e);}return nodes.get(id);};
+ const services=['mail','chat','drive'].map(service=>Object.assign(node(service+'-nav'),{dataset:{service}}));
+ const tabs=['inbox','compose','drive-files','account-settings','contacts','identities','ssh','local-files','vault','diagnostics','fido-tests','google-browser'];
+ for(const name of tabs)node(name).id=name;
+ node('transport').dispatchEvent=event=>node('transport').listeners.get(event.type)?.();
  const certificates={list:async()=>{certificateReads++;return {contacts:[],certificates:[]};}};
  const modules={
   './account-settings.js':{...accountModule,createAccountSettings:()=>settings},
@@ -50,7 +54,11 @@ function application(savedEmail){
    return {messages:[]};}};
  const transport=createTransport(session);
  const context={Promise,Error,Event,AbortController,structuredClone,Set,setTimeout,clearTimeout,Uint8Array,localStorage:storage,
-  document:{getElementById:node,createElement:element,querySelectorAll:()=>[]},EXTENSION_ID:'synthetic-extension',
+  document:{getElementById:node,createElement:element,querySelectorAll:selector=>{
+   if(selector==='[data-service]')return services;
+   if(selector==='.tab')return tabs.map(node);
+   return [];
+  }},EXTENSION_ID:'synthetic-extension',
   window:{addEventListener:(name,fn)=>events.set(name,fn),dispatchEvent:event=>{dispatched.push(event.type);events.get(event.type)?.(event);return true;},vaultGate(){},hardwareTransport:{supportsIdentity:()=>true},googleTransport:transport,confirm:()=>true},
   chrome:{runtime:{connect(){const listeners=[];return {disconnect(){},onMessage:{addListener:fn=>listeners.push(fn)},onDisconnect:{addListener(){}},postMessage(request){native.push(request);queueMicrotask(()=>listeners.forEach(fn=>fn({type:'result',data:{account:'legacy@example.invalid',serial:'12345678',identity:{fingerprint:'public'}}})));}};}}},
   loadModule:async path=>{if(!modules[path])assert.fail('Unexpected import '+path);return modules[path];}
@@ -120,6 +128,7 @@ test('Local files picker holds IDs until signing and the explicit export destina
   uploads.push(bytes);
   return Response.json({id:'drive_id',name:'encrypted-test.pgp'});
  }});
+ context.window.googleTransport.drive=drive;
  Object.assign(a.modules,{
   './local-files/attachments.js':attachments,'./message-mime.js':mime,'./drive-files.js':{createDriveFiles:()=>drive},
   './signing-session.js':{async signAndEncrypt(material,compose,sign){
@@ -146,7 +155,7 @@ test('Local files picker holds IDs until signing and the explicit export destina
  assert.deepEqual(exports,[{name:'saved.md.pgp',url:'blob:test'}]);
  assert.equal(uploads.length,0);
  review();await a.click('local-pgp-drive');
- assert.match(node('local-pgp-status').textContent,/Connect Google Drive/);
+ assert.match(node('local-pgp-status').textContent,/Sign in to Google/);
  assert.equal(signatures,1);
  drive.connect({scope:DRIVE_SCOPE,token:'fixture',expiresIn:60});
  await a.click('local-pgp-drive');
@@ -333,4 +342,23 @@ test('hardware test failure display resolves only fixed signing phase labels',as
   assert.ok(a.node('test-details').textContent.includes('Stopped while: '+signingFailureLabel(phase)+'.'));
   assert.ok(!a.node('test-details').textContent.includes('SECRET'));assert.equal(a.native.length,0);assert.equal(a.network.length,0);
  }
+});
+
+test('unlocked workspace opens at home and scopes service actions and settings to the selected module',async()=>{
+ const a=application('sender@example.invalid');
+ await a.start();
+ assert.equal(a.node('inbox').hidden,true);
+ assert.equal(a.node('settings-nav-items').hidden,true);
+ a.node('chat-nav').onclick();
+ assert.equal(a.node('transport').value,'chat');
+ assert.equal(a.node('inbox').hidden,false);
+ assert.equal(a.node('drive-files-tab').hidden,true);
+ a.node('drive-nav').onclick();
+ assert.equal(a.node('drive-files').hidden,false);
+ assert.equal(a.node('file-locations').hidden,false);
+ a.node('settings-nav').onclick();
+ assert.equal(a.node('settings-nav-items').hidden,false);
+ assert.equal(a.node('account-settings').hidden,false);
+ assert.equal(a.node('file-locations').hidden,true);
+ assert.deepEqual(a.network,[]);
 });

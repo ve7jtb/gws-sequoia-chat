@@ -13,7 +13,7 @@ function fixture(initial){
  const doc={getElementById(id){if(!nodes.has(id))nodes.set(id,node(id));return nodes.get(id);},
   createComment:()=>node('placeholder'),createElement:()=>node('option'),
   querySelector:selector=>doc.getElementById(selector.includes('account-settings')?'account-button':'inbox-button')};
- const calls=[];const win={vaultStartupState:()=>state,addEventListener:(e,f)=>events.set(e,f),location:{assign:url=>calls.push(url)},createStartupVault:async value=>calls.push(value)};
+ const calls=[];const win={dispatchEvent:e=>calls.push(e.type),vaultStartupState:()=>state,addEventListener:(e,f)=>events.set(e,f),location:{assign:url=>calls.push(url)},createStartupVault:async value=>calls.push(value)};
  mountStartup(doc,win);
  return {calls,el:doc.getElementById,set(s){state=s;events.get('iwa-vault-state')();}};
 }
@@ -44,8 +44,8 @@ test('empty instance offers restore/create without automatic hardware writes',()
 test('unlock opens workspace once; updates preserve current view; relock hides workspace and preserves security controls',()=>{
  const f=fixture(locked),connection=f.el('connection-controls');connection.checked=true;
  f.set({...locked,unlocked:true});assert.equal(f.el('workspace').hidden,false);assert.equal(f.el('startup').hidden,true);
- assert.equal(f.el('inbox-button').clicks,1);f.el('vault').hidden=false;
- f.set({...locked,unlocked:true});assert.equal(f.el('vault').hidden,false);assert.equal(f.el('inbox-button').clicks,1);
+ assert.equal(f.calls.filter(e=>e==='iwa-workspace-home').length,1);f.el('vault').hidden=false;
+ f.set({...locked,unlocked:true});assert.equal(f.el('vault').hidden,false);assert.equal(f.calls.filter(e=>e==='iwa-workspace-home').length,1);
  f.set(locked);assert.equal(f.el('workspace').hidden,true);assert.equal(f.el('connection-controls'),connection);
  assert.equal(connection.checked,true);assert.equal(connection.parent.id,'startup-connection-controls');
 });

@@ -249,11 +249,7 @@ event('manage-cert-apply',async()=>{
 // retain wording from the previously selected transport.
 function serviceLabels(){
  const mail=isMail(),name=service(),drive=isDrive();
- $('service-title').textContent='Sequoia '+name+' Lab';
- $('service-lead').textContent=name+' transport. Hardware or vault-protected software identities. Encrypted and verified by Sequoia.';
- $('login').textContent='Sign in to '+name;
- $('connect').textContent='Connect / reconnect '+name;
- $('google-auth').textContent='Continue to '+name+' sign-in';
+ $('connect').textContent=mail?'Refresh inbox':'Refresh conversations';
  $('inbox-tab').textContent=mail?'Gmail inbox':'Chat conversations';
  $('inbox-title').textContent=mail?'Gmail inbox':'Chat conversations';
  for(const id of ['space','space-label'])$(id).hidden=mail;
@@ -287,7 +283,46 @@ function serviceLabels(){
  $('open-help').textContent=(mail?'Choose the expected trusted signer or your own signing identity.':'The attached certificate must match the selected trusted signer or your own signing identity.')+' Choose the matching hardware or unlocked software identity next.';
  $('decrypt').textContent='Decrypt '+name;
 }
-function tab(name){if(['ssh','local-files'].includes(name)&&!window.vaultIsUnlocked?.())return;if(name!=='inbox'){readerGeneration++;readerEvidence=null;clearPendingOpen();}document.querySelectorAll('.tab').forEach(el=>el.hidden=el.id!==name);document.querySelectorAll('[data-tab]').forEach(b=>b.classList.toggle('active',b.dataset.tab===name));serviceLabels();}
+function tab(name){
+ if(['ssh','local-files'].includes(name)&&!window.vaultIsUnlocked?.())return;
+ if(name!=='inbox'){readerGeneration++;readerEvidence=null;clearPendingOpen();}
+ const serviceView=['inbox','compose','drive-files'].includes(name);
+ const settings=!serviceView&&!['home','ssh','local-files'].includes(name);
+ document.querySelectorAll('.tab').forEach(el=>el.hidden=el.id!==name);
+ $('service-nav').hidden=!serviceView;
+ $('file-locations').hidden=name!=='local-files'&&!(serviceView&&isDrive());
+ $('files-on-device').classList.toggle('active',name==='local-files');
+ $('files-on-drive').classList.toggle('active',serviceView&&isDrive());
+ $('settings-nav-items').hidden=!settings;
+ $('settings-nav').classList.toggle('active',settings);
+ document.querySelectorAll('[data-tab]').forEach(b=>b.classList.toggle('active',b.dataset.tab===name));
+ $('drive-files-tab').hidden=!isDrive();
+ document.querySelectorAll('[data-service]').forEach(b=>b.classList.toggle('active',serviceView&&b.dataset.service===$('transport').value));
+ serviceLabels();
+}
+let connectedGoogleAccount='';
+window.addEventListener('iwa-google-account',event=>{
+ const account=event.detail;
+ connectedGoogleAccount=account;
+ $('login').textContent=account?'Reconnect Google':'Sign in to Google';
+ $('service-lead').textContent=account?'Mail, Chat and Drive connected as '+account:'One sign-in for Mail, Chat and Drive.';
+ if(!account)clearDrive();
+});
+window.addEventListener('iwa-workspace-home',()=>tab('home'));
+$('files-on-device').onclick=()=>$('local-files-tab').click();
+$('files-on-drive').onclick=()=>document.querySelector('[data-service="drive"]').click();
+$('settings-nav').onclick=()=>tab('account-settings');
+document.querySelectorAll('[data-service]').forEach(button=>button.onclick=()=>{
+ if(busy)return;
+ if($('transport').value!==button.dataset.service){
+  $('transport').value=button.dataset.service;
+  $('transport').dispatchEvent(new Event('change'));
+ }
+ tab(isDrive()?'drive-files':'inbox');
+ if(connectedGoogleAccount===ownEmail&&ownEmail){
+  loadSpaces().catch(error=>say(error.message,true));
+ }
+});
 document.querySelectorAll('[data-tab]').forEach(b=>b.addEventListener('click',()=>{tab(b.dataset.tab);if(b.dataset.tab==='contacts')refreshCertificates().catch(e=>say(e.message,true));if(b.dataset.tab==='identities'){identityUi?.refresh().catch(e=>say(e.message,true));softwareUi?.refresh().catch(e=>say(e.message,true));}}));
 function clearAccountSession(){
  window.dispatchEvent(new Event('iwa-account-changed'));
@@ -378,13 +413,13 @@ async function bootstrap(){
  const {initializeLocalFiles}=await import('./local-files/ui.js');
  const localFilesUi=initializeLocalFiles({window,document,exportPgp:reviewLocalPgp,importPgp:reviewLocalPgpImport});
  const {initializeFileBackup}=await import('./local-files/backup-ui.js');
- initializeFileBackup({window,document,transport:driveTransport,connect:driveConnect,
+ initializeFileBackup({window,document,transport:driveTransport,
   identities:()=>sendIdentities.filter(backupSigningIdentity).map(identity=>({id:identity.id,label:identityLabel(identity)})),
   selectSigner:selectFileBackupSigner,refreshFiles:localFilesUi.refresh,
  });
  window.fileBackupPivCertificate=fileBackupPivCertificate;
  await refreshAccount();await softwareUi.refresh();
- say(ownEmail?'Ready. Local certificates and account settings are available; unlock the vault and sign in to Google.':'Ready. Configure your Google account in Account. Contacts, saved identities and the existing vault are available.');tab(ownEmail?'inbox':'account-settings');
+ say(ownEmail?'Ready. Local certificates and account settings are available; unlock the vault and sign in to Google.':'Ready. Configure your Google account in Account. Contacts, saved identities and the existing vault are available.');tab('home');
 }
 async function loadSpaces(token=''){if(isDrive()){tab('drive-files');return driveList();}if(isMail()){const a=await call('chat-mail-connect');say('Gmail connected: '+a.account);pages=[''];page=0;await messages();return;}const r=await call('chat-spaces',{page:token});spaces=token?[...spaces,...r.spaces]:r.spaces;spaceNext=r.next;options('space',spaces,s=>s.name,s=>s.title);$('more-spaces').hidden=!spaceNext;say('Chat connected. Select a conversation to read messages.');}
 async function messages(token=''){if(isDrive()){tab('drive-files');return driveList();}const r=await call(isMail()?'chat-mail-list':'chat-messages',isMail()?{page:token,query:$('mail-query').value}:{space:$('space').value,page:token});next=r.next;$('messages').replaceChildren();for(const m of r.messages){const b=document.createElement('button');b.textContent=(m.encrypted?'🔒 Encrypted bundle · ':'')+m.time+'\n'+m.text;b.addEventListener('click',()=>{if(isMail()&&!m.encrypted){readOrdinary(m.name).catch(e=>say(e.message,true));return;}if(!m.encrypted){say('This is a Google Chat text/certificate message, not an encrypted bundle.');return;}if(!contacts.length&&!sendIdentities.length){say('Import and trust the sender’s certificate first.',true);tab('contacts');return;}openRemoteMessage(m.name);});$('messages').append(b);}$('newer').disabled=page===0;$('older').disabled=!next;say(service()+' messages loaded. Encrypted content is decrypted only when opened.');}
@@ -450,10 +485,10 @@ function showOrdinary(r,message){
  say('Gmail message opened — not encrypted; signature: '+r.signatureStatus+'; certificate trust: '+r.certificateTrust+'.');
 }
 event('login',async()=>{
- if(isDrive())return driveConnect();
+ if(!ownEmail){tab('account-settings');say('Configure your Google account email, then choose Sign in to Google.');return;}
  const snapshot=accountSnapshot;assertAccount(snapshot);
  await window.googleTransport.login(snapshot.email);assertAccount(snapshot);
- say('Google connected directly. Access lasts until expiry or vault lock.');await loadSpaces();
+ say('Signed in to Google as '+snapshot.email+'. Mail, Chat and Drive are ready.');
 });
 event('connect',()=>loadSpaces());event('more-spaces',()=>loadSpaces(spaceNext));
 event('status',async()=>{const r=await call('status');say(r.connected?'Expected YubiKey '+r.serial+' is connected.':'Connect key '+r.serial+'.');});
@@ -736,12 +771,6 @@ function reviewLocalPgp(file){
 }
 event('local-pgp-cancel',closeLocalPgp);
 $('local-pgp-dialog').addEventListener('cancel',closeLocalPgp);
-event('local-pgp-connect',async()=>{
- const file=localPgpFile;
- if(!file||busy)return;
- try{await driveConnect($('local-pgp-auth'));if(file===localPgpFile)$('local-pgp-status').textContent='Google Drive connected.';}
- catch(error){if(file===localPgpFile)$('local-pgp-status').textContent=error.message;}
-});
 async function exportLocalPgp(toDrive){
  if(busy||!localPgpFile)return;
  driveVaultGate();
@@ -836,7 +865,7 @@ function renderFiles(files,guard){
  }
 }
 
-$('transport').addEventListener('change',()=>{if(busy)return;if(isDrive())clearLocalFileSelection();readerGeneration++;composeReviews?.clear();readerEvidence=null;review=null;clearPendingOpen();$('messages').replaceChildren();$('reader').hidden=true;pages=[''];page=0;next='';serviceLabels();$('google-auth').hidden=true;say('Connect '+service()+' or sign in to authorize access.');});
+$('transport').addEventListener('change',()=>{if(busy)return;if(isDrive())clearLocalFileSelection();readerGeneration++;composeReviews?.clear();readerEvidence=null;review=null;clearPendingOpen();$('messages').replaceChildren();$('reader').hidden=true;pages=[''];page=0;next='';serviceLabels();$('google-auth').hidden=true;say('');});
 
 async function readLocalFile(file){
  if(busy)throw Error('An operation is already running.');
@@ -891,7 +920,7 @@ window.addEventListener('pagehide',()=>{clearDrive();softwareTestAbort?.abort();
 // Drive is a separate, least-privilege session. It does not reuse Gmail/Chat
 // bearer tokens or persist OAuth material. The public review is consumed before
 // uploading so a failure can never silently re-send or fall back to email.
-let driveClient=null,drivePage='',driveAuth=null;
+let drivePage='';
 const backupSigningIdentity=identity=>identity.version===6&&identity.pqSigning===true;
 async function selectFileBackupSigner(id){
  driveVaultGate();
@@ -947,33 +976,20 @@ async function fileBackupPivCertificate(binding){
 }
 function driveVaultGate(){window.vaultGate();if(!window.vaultIsUnlocked?.())throw Error('Create and unlock the credential vault first (Vault tab).');}
 async function driveTransport(){
- if(!driveClient){const {createDriveFiles}=await import('./drive-files.js');driveClient=createDriveFiles({gate:driveVaultGate});}
- return driveClient;
+ driveVaultGate();
+ return window.googleTransport.drive;
 }
-function clearDrive(){driveAuth?.abort();driveAuth=null;driveClient?.clear();drivePage='';$('drive-auth').hidden=true;$('drive-files-list').replaceChildren();$('drive-status').textContent='Drive disconnected; temporary access token cleared.';}
-async function driveConnect(authLink=$('drive-auth'),signal){
- if(busy)throw Error('An operation is already running.');driveVaultGate();clearDrive();
- signal?.throwIfAborted();
- const auth=new AbortController();driveAuth=auth;operationBusy(true);
- const abort=()=>auth.abort();
- signal?.addEventListener('abort',abort,{once:true});
- try{
-  const {runLoopbackPkceOAuth,getLoopbackClientId,getLoopbackClientSecret}=await import('./google-loopback-oauth.js');
-  const {DRIVE_SCOPE}=await import('./drive-files.js'),clientId=getLoopbackClientId();
-  const session=await runLoopbackPkceOAuth({clientId,clientSecret:getLoopbackClientSecret(clientId),scopes:[DRIVE_SCOPE],signal:auth.signal,
-   onAuthUrl:url=>{authLink.href=url;authLink.hidden=false;}});
-  window.vaultGate();if(driveAuth!==auth||auth.signal.aborted)throw Error('Drive sign-in cancelled');
-  (await driveTransport()).connect(session);
-  $('drive-status').textContent='Drive connected with drive.file only. No files uploaded. Select the intended Google account in consent; storage account may differ from signing identity.';
- }finally{signal?.removeEventListener('abort',abort);authLink.hidden=true;operationBusy(false);}
-}
+function clearDrive(){drivePage='';$('drive-files-list').replaceChildren();$('drive-status').textContent='';}
 async function driveList(more=false){
+ const generation=readerGeneration,snapshot=accountSnapshot;
  const result=await (await driveTransport()).list(more?drivePage:'');
+ if(generation!==readerGeneration)return;
+ assertAccount(snapshot);
  if(!more)$('drive-files-list').replaceChildren();
  for(const file of result.files||[]){const option=document.createElement('option');option.value=file.id;option.textContent=file.name+' · '+file.modifiedTime;$('drive-files-list').append(option);}
  drivePage=result.nextPageToken||'';$('drive-status').textContent='App-created encrypted files loaded. '+(drivePage?'More files available.':'End of list.');
 }
-event('drive-connect',driveConnect);event('drive-disconnect',clearDrive);
+
 event('drive-list',()=>driveList());event('drive-more',()=>{if(drivePage)return driveList(true);});
 event('drive-upload',async()=>{
  if(busy)throw Error('An operation is already running.');

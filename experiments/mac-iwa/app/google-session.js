@@ -2,11 +2,11 @@
 // callback, arbitrary URL or retry path is available to the transport layer.
 import {accountEmail} from './account-settings.js';
 import {getOAuthMode,getLoopbackClientId,getLoopbackClientSecret,runLoopbackPkceOAuth} from './google-loopback-oauth.js';
-export const SCOPES=['gmail.readonly','gmail.send','chat.spaces.readonly','chat.messages.readonly','chat.messages.create'].map(s=>'https://www.googleapis.com/auth/'+s);
-export function createSession({fetcher=fetch,unlocked=()=>window.vaultIsUnlocked?.(),connect=()=>chrome.runtime.connect(EXTENSION_ID,{name:'google-services'}),mediaConnect=()=>chrome.runtime.connect(EXTENSION_ID,{name:'google-chat-media'}),clock=()=>Date.now(),mediaTimeoutMs=45000}={}){
+export const SCOPES=['gmail.readonly','gmail.send','chat.spaces.readonly','chat.messages.readonly','chat.messages.create','drive.file'].map(s=>'https://www.googleapis.com/auth/'+s);
+export function createSession({fetcher=fetch,unlocked=()=>window.vaultIsUnlocked?.(),connect=()=>chrome.runtime.connect(EXTENSION_ID,{name:'google-services'}),mediaConnect=()=>chrome.runtime.connect(EXTENSION_ID,{name:'google-chat-media'}),clock=()=>Date.now(),onVerified=()=>{},onClear=()=>{},mediaTimeoutMs=45000}={}){
  let token=null,expires=0,epoch=0,port=null,timer=null,account='',pending=false;
  const controllers=new Set(),mediaOperations=new Set();
- function clear(){epoch++;token=null;expires=0;account='';clearTimeout(timer);port?.disconnect();port=null;for(const c of controllers)c.abort();controllers.clear();for(const operation of [...mediaOperations])operation.cancel();}
+ function clear(){epoch++;onClear();token=null;expires=0;account='';clearTimeout(timer);port?.disconnect();port=null;for(const c of controllers)c.abort();controllers.clear();for(const operation of [...mediaOperations])operation.cancel();}
  // Chat attachment responses do not expose the CORS headers required by the
  // IWA. Only those two typed operations use an extension port; ordinary Chat
  // REST and all Gmail requests remain browser requests below. The broker has
@@ -99,6 +99,12 @@ export function createSession({fetcher=fetch,unlocked=()=>window.vaultIsUnlocked
   }finally{clearTimeout(timeout);controllers.delete(c);}
  }
  async function profile(expected){const configured=accountEmail(expected),r=await request('https://gmail.googleapis.com','/gmail/v1/users/me/profile');if(typeof r.emailAddress!=='string'||r.emailAddress.toLowerCase()!==configured){clear();throw Error('Google account does not match the account configured in this IWA.');}account=r.emailAddress;return {account};}
+ async function finishLogin(expected){
+  const identity=await profile(expected);
+  gate();
+  onVerified({token,expiresIn:(expires-clock())/1000,scope:SCOPES.join(' ')},identity.account);
+  return identity;
+ }
  async function login(expected){
   // Missing/corrupt local configuration must fail before opening OAuth. The
   // Google response proves account ownership; entering an email alone does not.
@@ -116,7 +122,7 @@ export function createSession({fetcher=fetch,unlocked=()=>window.vaultIsUnlocked
      if(current!==epoch||!unlocked())throw Error('Vault locked; authorization discarded.');
      token=d.token;expires=clock()+(d.expiresIn-30)*1000;timer=setTimeout(clear,(d.expiresIn-30)*1000);
     }finally{controllers.delete(c);}
-    return await profile(expected);
+    return await finishLogin(expected);
    }
    await new Promise((resolve,reject)=>{
     let done=false;
@@ -131,10 +137,10 @@ export function createSession({fetcher=fetch,unlocked=()=>window.vaultIsUnlocked
      if(done)return;
      if(current!==epoch||!unlocked())return finish(Error('Vault locked; authorization discarded.'));
      if(d?.type!=='google-token')return finish(Error('Google authorization stopped.'));
-     if(typeof d.token!=='string'||d.token.length<20||d.token.length>8192||!Number.isFinite(d.expiresIn)||d.expiresIn<=30||d.expiresIn>86400||typeof d.scope!=='string'||!SCOPES.every(s=>d.scope.split(' ').includes(s)))return finish(Error('Required Gmail/Chat permissions were not granted.'));
+     if(typeof d.token!=='string'||d.token.length<20||d.token.length>8192||!Number.isFinite(d.expiresIn)||d.expiresIn<=30||d.expiresIn>86400||typeof d.scope!=='string'||!SCOPES.every(s=>d.scope.split(' ').includes(s)))return finish(Error('Required Gmail, Chat and Drive permissions were not granted.'));
      token=d.token;expires=clock()+(d.expiresIn-30)*1000;timer=setTimeout(clear,(d.expiresIn-30)*1000);finish();
     });p.postMessage({op:'google-oauth-services'});
-   });port?.disconnect();port=null;return await profile(expected);
+   });port?.disconnect();port=null;return await finishLogin(expected);
   }catch(e){clear();throw e;}finally{pending=false;}
  }
  return {clear,login,profile,request,media,gate};

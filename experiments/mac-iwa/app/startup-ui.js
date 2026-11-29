@@ -21,7 +21,7 @@ export function mountStartup(doc,win){
   if(state.unlocked){
    if(!previousUnlocked)park();connectionHome.after(connection);
    if(!previousUnlocked){
-    doc.querySelector('[data-tab="inbox"]').click();
+    win.dispatchEvent(new Event('iwa-workspace-home'));
     el('onboarding-next').hidden=!creating;
    }
    previousUnlocked=true;panel=false;el('startup-setup').hidden=true;
@@ -104,7 +104,7 @@ export function mountStartup(doc,win){
   doc.querySelector('[data-tab="identities"]').click();
   el('software-name').scrollIntoView({block:'center'});el('software-name').focus();
  };
- el('onboarding-finish').onclick=()=>{creating=false;el('onboarding-next').hidden=true;doc.querySelector('[data-tab="inbox"]').click();};
+ el('onboarding-finish').onclick=()=>{creating=false;el('onboarding-next').hidden=true;win.dispatchEvent(new Event('iwa-workspace-home'));};
  win.addEventListener('iwa-vault-state',render);
  render();
 }
