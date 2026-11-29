@@ -3106,6 +3106,26 @@ that remote output and protocol replies do not. The removal check and draft
 recovery ran on the Mac.
 [Signed 0.20.79 Testing release](https://github.com/ve7jtb/gws-sequoia-chat/releases/tag/iwa-v0.20.79)
 
+#### macOS Local files attachments and OpenPGP export (0.20.80 Testing)
+
+With the Mac IWA running 0.20.80, **Attach from Local files** added the same
+99-byte synthetic file in Gmail and Google Chat Compose. No Gmail or Chat
+message was sent.
+
+Using a vault-protected OpenPGP v6 identity and a temporarily trusted self
+certificate, **Sign and download .pgp** saved an encrypted bundle to the Mac.
+**Decrypt and verify .pgp** reported a valid signature, and **Save to Local
+files** re-encrypted the recovered attachment directly into the vault-backed
+store. Downloads contained the encrypted `.pgp` and no matching plaintext
+file.
+
+**Sign and upload to Google Drive** uploaded the signed and encrypted bundle
+under a generated filename. After refreshing the Drive list, the IWA retrieved
+the same entry, decrypted it, verified its signature, and displayed the
+99-byte attachment. The temporary self trust was then removed, and the public
+certificate's trust list showed no email bindings.
+[Signed 0.20.80 Testing release](https://github.com/ve7jtb/gws-sequoia-chat/releases/tag/iwa-v0.20.80)
+
 #### Chromebook Google Drive restore with hybrid PIV (0.20.68 Testing)
 
 The Chromebook restored the complete encrypted Google Drive backup over Web

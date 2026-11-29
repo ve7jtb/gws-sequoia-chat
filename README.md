@@ -4,6 +4,13 @@ The IWA uses Web Smart Card for YubiKey operations. The browser extension
 handles Google OAuth and Chat attachments only.
 [Supported IWA hardware and vault paths](experiments/mac-iwa/README.md#web-smart-card-replaces-the-native-helper)
 
+**IWA 0.20.80 passed Local files tests on macOS Chromium.** A synthetic file
+attached in Gmail and Chat Compose. Signed and encrypted OpenPGP exports
+verified on the Mac and after retrieval from Google Drive. The Mac export
+reimported directly into encrypted Local files without a plaintext download.
+Temporary self trust was removed after verification.
+[Mac Local files test results](experiments/mac-iwa/README.md#macos-local-files-attachments-and-openpgp-export-02080-testing)
+
 **IWA 0.20.79 passed encrypted draft recovery on macOS Chromium.**
 Removing **SN# 41088108** locked the vault and closed the editor. After
 unlocking, the editor recovered the unsaved draft. Typing in a connected
