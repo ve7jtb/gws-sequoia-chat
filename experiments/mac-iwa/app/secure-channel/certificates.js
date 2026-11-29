@@ -63,10 +63,24 @@ async function verify(child,parent){
 // bundled intermediates remain untrusted until every signature is verified.
 export async function validateChain(cardDer,{root,rootSha256,intermediates=[],requiredPolicyOids=null},now=Date.now()){
  if(hex(await sha256(root))!==rootSha256)throw Error('Pinned root hash mismatch');
- if(!cardDer.length||cardDer.length>8)throw Error('Invalid card certificate count');
- const anchor=parseCertificate(root),card=cardDer.map(parseCertificate),pool=[...card,...intermediates.map(parseCertificate),anchor];
- const leaf=card.at(-1);if(leaf.ca||leaf.usage===null||!(leaf.usage&8))throw Error('SCP leaf must permit key agreement');
+ const anchor=parseCertificate(root),trustedIntermediates=intermediates.map(parseCertificate);
  const valid=c=>{if(now<c.notBefore||now>c.notAfter)throw Error('Expired or not-yet-valid device certificate');};
+ let card,leaf,publicKey;
+ try{
+  if(!cardDer.length||cardDer.length>8)throw Error('Invalid card certificate count');
+  card=cardDer.map(parseCertificate);
+  leaf=card.at(-1);
+  if(leaf.ca||leaf.usage===null||!(leaf.usage&8))throw Error('SCP leaf must permit key agreement');
+  valid(leaf);
+  const p=elements(one(leaf.spki,48).value),a=elements(p[0].value);
+  if(hex(a[0]?.value||[])!=='2a8648ce3d0201'||hex(a[1]?.value||[])!=='2a8648ce3d030107'||p[1]?.tag!==3||p[1].value.length!==66||p[1].value[0]!==0||p[1].value[1]!==4)throw Error('SCP11 requires a P-256 device key');
+  publicKey=p[1].value.slice(1);
+ }catch(error){
+  // Card data is untrusted. Keep its errors distinct from a broken local
+  // policy so reader enumeration can ignore just the rejected card.
+  throw Object.assign(error,{code:'SCP_INVALID_DEVICE_CERTIFICATE'});
+ }
+ const pool=[...card,...trustedIntermediates,anchor];
  async function walk(c,seen,below,policies,policySeen){valid(c);
   if(c.policies){policies=policies?policies.filter(p=>c.policies.includes(p)):c.policies;policySeen=true;if(!policies.length)return false;}
   if(same(c.der,anchor.der))return !requiredPolicyOids||policySeen;if(seen.length>=7)throw Error('Certificate chain too deep');
@@ -79,6 +93,5 @@ export async function validateChain(cardDer,{root,rootSha256,intermediates=[],re
   error.code='SCP_UNTRUSTED_DEVICE_CERTIFICATE';
   throw error;
  }
- const p=elements(one(leaf.spki,48).value),a=elements(p[0].value);if(hex(a[0]?.value||[])!=='2a8648ce3d0201'||hex(a[1]?.value||[])!=='2a8648ce3d030107'||p[1]?.tag!==3||p[1].value.length!==66||p[1].value[0]!==0||p[1].value[1]!==4)throw Error('SCP11 requires a P-256 device key');
- return {publicKey:p[1].value.slice(1),certificateSha256:hex(await sha256(leaf.der)),rootSha256};
+ return {publicKey,certificateSha256:hex(await sha256(leaf.der)),rootSha256};
 }

@@ -78,7 +78,7 @@ test('Beta0 inventory authenticates aggregate counts and verifies F9 on the same
  await assert.rejects(p.readProvisioningInventory({},info),/authenticated SCP11b/);
 });
 
-function multiReader({keyPresent=true,failOnKey=false}={}){
+function multiReader({keyPresent=true,failOnKey=false,bioTrusted=false,bioErrorCode='SCP_UNTRUSTED_DEVICE_CERTIFICATE'}={}){
  const {p,ctx}=fixture();
  const readers=[],operations=[];
  const ok=data=>Uint8Array.from([...data,0x90,0]);
@@ -89,18 +89,14 @@ function multiReader({keyPresent=true,failOnKey=false}={}){
    readers.push(reader);
    return {connection:{reader,status:async()=>({answerToReset:new Uint8Array()}),
     startTransaction:async action=>action(),disconnect:async()=>{},
-    transmit(apdu){
-     assert.equal(reader,'YubiKey Bio');
-     assert.deepEqual(apdu,p.buildSelectPivApdu());
-     return Uint8Array.of(0x6a,0x82);
-    },
+    transmit(){assert.fail('Reader probes must not send raw PIV commands');},
    }};
   },
  });
  ctx.SequoiaSecureChannel={
   isRequired:()=>true,
   async acquire({reader}){
-   if(reader==='YubiKey Bio')throw Object.assign(Error('Device certificate is not trusted by the pinned Yubico root'),{code:'SCP_UNTRUSTED_DEVICE_CERTIFICATE'});
+   if(reader==='YubiKey Bio'&&!bioTrusted)throw Object.assign(Error('Device certificate is not trusted by the pinned Yubico root'),{code:bioErrorCode});
    return {authenticated:true,close(){},connection:{async transmit(apdu){
     if(apdu[1]===0xa4)return ok([]);
     if(apdu[1]===0xfd)return ok([6,0,0]);
@@ -116,7 +112,7 @@ function multiReader({keyPresent=true,failOnKey=false}={}){
  return {p,readers,operations};
 }
 
-test('serial-bound PIV lookup skips an explicit missing PIV applet and uses only the enrolled card',async()=>{
+test('serial-bound PIV lookup skips an untrusted reader without probing its PIV applet',async()=>{
  const {p,readers,operations}=multiReader();
  const result=await p.readVaultMaterialViaSmartCard({serial:'1',slot:'82'});
  assert.equal(result.classical.slot,'82');
@@ -138,6 +134,24 @@ test('a failed reader does not turn a missing enrolled key into an alternate-key
 test('an SCP failure on the enrolled card still stops without trying another reader',async()=>{
  const {p,readers,operations}=multiReader({failOnKey:true});
  await assert.rejects(p.readVaultMaterialViaSmartCard({serial:'1',slot:'82'}),/Missing SCP response MAC/);
+ assert.deepEqual(readers,['YubiKey Bio','YubiKey enrolled']);
+ assert.deepEqual(operations,['YubiKey enrolled']);
+});
+
+
+test('a trusted production Bio may precede the enrolled card but gets no slot or PIN requests',async()=>{
+ const {p,readers,operations}=multiReader({bioTrusted:true});
+ const result=await p.readVaultMaterialViaSmartCard({serial:'1',slot:'82'});
+ assert.equal(result.classical.slot,'82');
+ assert.deepEqual(readers,['YubiKey Bio','YubiKey enrolled']);
+ assert.deepEqual(operations,['YubiKey enrolled']);
+});
+
+
+test('an invalid device certificate on one reader does not prevent use of another',async()=>{
+ const {p,readers,operations}=multiReader({bioErrorCode:'SCP_INVALID_DEVICE_CERTIFICATE'});
+ const result=await p.readVaultMaterialViaSmartCard({serial:'1',slot:'82'});
+ assert.equal(result.classical.slot,'82');
  assert.deepEqual(readers,['YubiKey Bio','YubiKey enrolled']);
  assert.deepEqual(operations,['YubiKey enrolled']);
 });

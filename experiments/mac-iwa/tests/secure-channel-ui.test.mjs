@@ -18,8 +18,11 @@ test('secure preference persists, locks during sessions and refuses unavailable 
  checkbox.checked=true;listeners.get('change')();assert.equal(policy.isRequired(),true);assert.equal(values.get('sequoia_secure_yubikey_connection'),'required');
  let transmitted=0;await assert.rejects(policy.acquire({transmit:async()=>{transmitted++;}}),/trust store unavailable/);assert.equal(transmitted,0);assert.equal(checkbox.disabled,false);assert.match(status.textContent,/refused/);
  betaCheckbox.checked=true;betaListeners.get('change')();assert.equal(values.get('sequoia_secure_yubikey_beta_pin'),'enabled');assert.match(status.textContent,/manufacturer root not verified/);
- let fetched;globalThis.fetch=async url=>{fetched=String(url);return {ok:true,json:async()=>({rootSha256:'wrong'})};};
- await assert.rejects(policy.acquire({}),/Unexpected trust-store pin/);assert.match(fetched,/beta-sd-trust/);assert.equal(betaCheckbox.disabled,false);
+ const fetched=[];
+ globalThis.fetch=async url=>{fetched.push(String(url));return {ok:true,json:async()=>({rootSha256:'wrong'})};};
+ await assert.rejects(policy.acquire({}),/Unexpected trust-store pin/);
+ assert.ok(fetched.some(url=>url.endsWith('/yubico-trust.json')));
+ assert.ok(fetched.some(url=>url.endsWith('/beta-sd-trust.json')));assert.equal(betaCheckbox.disabled,false);
  delete globalThis.document;delete globalThis.localStorage;delete globalThis.SequoiaSecureChannel;
 });
 

@@ -7,6 +7,7 @@ const KEY='sequoia_secure_yubikey_connection';
 const ROOT='62760c6a6ef91679f454c8902b80fd009825b3f25da90f1fbace2ec6586cd5a8';
 // Temporary certificate pin, not an independently authenticated manufacturer root.
 const BETA_ROOT='e4e054c35c106f51541775d04da2055ca0190c84c1647719133acc6484ea0a54';
+const REQUIRED_POLICIES=['2a864886fc6b64000a02011e','2a864886fc6b64000a020132','2a864886fc6b64000a02010a'];
 const BETA_KEY='sequoia_secure_yubikey_beta_pin';
 let required=true,beta=true,active=0;
 const trustPromises=new Map();
@@ -16,7 +17,7 @@ try{beta=localStorage.getItem(BETA_KEY)!=='off';}catch{/* Preview setup defaults
 const betaCheckbox=document.getElementById('secure-yubikey-beta');
 betaCheckbox.checked=beta;
 const status=document.getElementById('secure-yubikey-status');
-const report=text=>{status.textContent=(beta?'BETA TEST PIN — manufacturer root not verified. ':'')+text;};
+const report=text=>{status.textContent=(beta?'Beta test pin enabled (manufacturer root not verified for beta-pinned devices). ':'')+text;};
 const release=()=>{active--;checkbox.disabled=betaCheckbox.disabled=active>0;};
 // Freeze the trust choice for the entire card transaction, including asynchronous
 // certificate loading. A checkbox change can never change an in-flight anchor.
@@ -34,13 +35,24 @@ checkbox.addEventListener('change',()=>{
  try{localStorage.setItem(KEY,required?'required':'off');}catch{report('Setting applies to this window only; preferences could not be saved.');return;}
  report(required?'Secure channel required for Web Smart Card; device not yet authenticated.':'Secure channel off. Card traffic is not protected by SCP.');
 });
-async function trust(){
- // Roots/intermediates are signed application assets, never fetched from the
- // card, a remote URL or the operating system's mutable certificate store.
- const selected=beta?'beta':'production',pin=beta?BETA_ROOT:ROOT;
- // Explicit selection, never an automatic retry with a weaker trust anchor.
- if(!trustPromises.has(selected))trustPromises.set(selected,fetch(new URL(beta?'./secure-channel/beta-sd-trust.json':'./secure-channel/yubico-trust.json',import.meta.url)).then(r=>{if(!r.ok)throw Error('Pinned trust store unavailable');return r.json();}).then(t=>{if(t.rootSha256!==pin)throw Error('Unexpected trust-store pin');return {root:unbase64(t.root),rootSha256:pin,requiredPolicyOids:['2a864886fc6b64000a02011e','2a864886fc6b64000a020132','2a864886fc6b64000a02010a'],intermediates:t.intermediates.map(unbase64)};}));
- return trustPromises.get(selected);
+function pinnedTrust(file,pin){
+ // Both anchors are signed application assets. Each validates independently
+ // against its own pin and intermediates, never against a card-provided root.
+ if(!trustPromises.has(file)){
+  const pending=fetch(new URL('./secure-channel/'+file,import.meta.url)).then(async response=>{
+   if(!response.ok)throw Error('Pinned trust store unavailable');
+   const t=await response.json();
+   if(t.rootSha256!==pin)throw Error('Unexpected trust-store pin');
+   return {root:unbase64(t.root),rootSha256:pin,requiredPolicyOids:REQUIRED_POLICIES,intermediates:t.intermediates.map(unbase64)};
+  }).catch(error=>{trustPromises.delete(file);throw error;});
+  trustPromises.set(file,pending);
+ }
+ return trustPromises.get(file);
+}
+function trust(){
+ const anchors=[pinnedTrust('yubico-trust.json',ROOT)];
+ if(beta)anchors.push(pinnedTrust('beta-sd-trust.json',BETA_ROOT));
+ return Promise.all(anchors);
 }
 globalThis.SequoiaSecureChannel={
  isRequired:()=>required,
@@ -52,7 +64,9 @@ globalThis.SequoiaSecureChannel={
   const status=quiet?()=>{}:report;
   try{
    secure=await openSecureConnection(conn,{trust:await trust(),onStatus:status});
-   return {connection:secure,authenticated:true,close(){secure.close();release();status('Secure session closed. SCP11b remains required for the next operation.');}};
+   const anchor=secure.authenticatedDevice.rootSha256===ROOT?'Yubico production root':'temporary beta pin';
+   status('Device certificate verified using the '+anchor+'. Waiting for an applet session.');
+   return {connection:secure,authenticated:true,close(){secure.close();release();status('Secure session closed ('+anchor+'). SCP11b remains required for the next operation.');}};
   }catch(e){release();status('Secure connection refused: '+e.message);throw e;}
  }
 };

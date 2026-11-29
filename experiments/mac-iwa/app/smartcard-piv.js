@@ -398,14 +398,9 @@ async function withPivSession(expectedSerial, fn, {exclusive=false,trace,discove
         if(!global.SequoiaSecureChannel && global.document?.getElementById('secure-yubikey-connection'))throw Error('Secure-channel policy is not ready');
         try{secured = await global.SequoiaSecureChannel?.acquire(raw,{quiet:presence});}
         catch(error){
-          if(error.code!=='SCP_UNTRUSTED_DEVICE_CERTIFICATE'||
-             !expectedSerial||ordered.length<2||presence||enumerate)throw error;
-          // A non-PIV device may fail before SCP even reaches applet selection.
-          // A public SELECT can only exclude a reader that explicitly reports
-          // no PIV applet; it never authenticates a reader or authorizes a PIN.
-          let response;
-          try{response=splitSw(await raw.transmit(buildSelectPivApdu()));}catch{throw error;}
-          if(response.sw1!==0x6a||response.sw2!==0x82||response.data.length)throw error;
+          if(!['SCP_UNTRUSTED_DEVICE_CERTIFICATE','SCP_INVALID_DEVICE_CERTIFICATE'].includes(error.code))throw error;
+          // Reject this reader before PIV selection or any serial/PIN APDU.
+          // Later readers must establish their own authenticated channel.
           lastError=error;matched=false;return 'leave';
         }
         if(presence&&!secured?.authenticated)throw Error('SCP11b presence verification unavailable.');

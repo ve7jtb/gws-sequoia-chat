@@ -13,7 +13,8 @@ Copy certificates.js and scp11.js into another IWA, then supply its pinned trust
 configuration. secure-channel-ui.js is this application's policy/UI adapter.
 
 Trust input: root DER bytes, rootSha256 hex, untrusted intermediate DER array,
-and optional requiredPolicyOids (DER OID value hex). This application pins
+and optional requiredPolicyOids (DER OID value hex). Supply one such object
+or an ordered array of independently pinned anchors. This application pins
 Yubico Attestation Root 1:
 62760c6a6ef91679f454c8902b80fd009825b3f25da90f1fbace2ec6586cd5a8
 Public source: https://developers.yubico.com/Secure_Domain/Introduction.html
@@ -21,7 +22,9 @@ Root: https://developers.yubico.com/PKI/yubico-ca-1.pem
 Intermediate source: https://developers.yubico.com/PKI/yubico-intermediate.pem
 Retrieved 2026-11-25. Only the A/B parent and SD A/B/B2 intermediates are bundled.
 No runtime network lookup, OS roots, trust-on-first-use or card-provided anchor.
-Beta firmware using a different manufacturer chain fails closed, not auto-pinned.
+The optional beta setting adds the signed app's temporary SD certificate pin
+alongside the production root. An unmatched device is excluded from reader
+selection before any serial, PIN or private-operation request.
 
 This narrow X.509 profile supports RSA SHA-256/384/512 and ECDSA SHA-256/384
 issuers, P-256 device ECKA keys, time validity, CA/key usage/path length, exact

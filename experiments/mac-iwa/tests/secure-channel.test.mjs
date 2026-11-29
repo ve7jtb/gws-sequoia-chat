@@ -36,15 +36,15 @@ test('encrypted command and authenticated response match independent OpenSSL pri
 });
 test('MAC corruption permanently closes session without retry',async()=>{let n=0;const s=new SecureMessaging({async transmit(){n++;return h('00000000000000009000');}},zero.slice(),zero.slice(),zero.slice(),zero.slice());await assert.rejects(s.send(0,1,0,0,h('')),/MAC/);await assert.rejects(s.send(0,1,0,0,h('')),/closed/);assert.equal(n,1);});
 
-function fakeCard({badReceipt=false}={}){
- const staticKey=createPrivateKey(fs.readFileSync(path.join(dir,'leaf.key')));let state,handshakes=0,fragments=[],lastHeader;
- return {get handshakes(){return handshakes;},async transmit(apdu){
+function fakeCard({badReceipt=false,certificate=leaf}={}){
+ const staticKey=createPrivateKey(fs.readFileSync(path.join(dir,'leaf.key')));let state,handshakes=0,certReads=0,fragments=[],lastHeader;
+ return {get handshakes(){return handshakes;},get certReads(){return certReads;},async transmit(apdu){
   const a=new Uint8Array(apdu),data=a.length>5?a.slice(5,5+a[4]):new Uint8Array();
   if(a[0]&16){fragments.push(data);lastHeader=[a[0]&~16,a[1],a[2],a[3]];return status;}
   const whole=join(...fragments,data);fragments=[];
   if(a[1]===0xa4)return join(new TextEncoder().encode('U2F_V2'),status);
   if(a[1]===0xca&&a[3]===0xe0)return join(tlv(0xc0,h('13018810')),status);
-  if(a[1]===0xca&&a[2]===0xbf)return join(leaf,status);
+  if(a[1]===0xca&&a[2]===0xbf){certReads++;return join(certificate,status);}
   if(a[1]===0x88){
    handshakes++;const fields=elements(whole),hostPoint=fields[1].value;
    const host=createPublicKey({key:Buffer.from(join(h('3059301306072a8648ce3d020106082a8648ce3d030107034200'),hostPoint)),format:'der',type:'spki'});
@@ -67,4 +67,30 @@ test('temporary beta pin retains CA constraints and rejects unrelated leaves',as
  assert.equal(createHash('sha256').update(der).digest('hex'),'e4e054c35c106f51541775d04da2055ca0190c84c1647719133acc6484ea0a54');
  assert.equal(c.ca,true);assert.equal(c.pathLen,0);assert.ok(c.usage&4);
  await assert.rejects(validateChain([leaf],{...t,root:der}),/not trusted/);
+});
+
+
+test('SCP trusts production and optional beta anchors independently with one card read',async()=>{
+ run(['req','-x509','-newkey','rsa:2048','-nodes','-keyout','beta.key','-out','beta.pem','-days','2','-subj','/CN=Temporary test anchor','-addext','basicConstraints=critical,CA:TRUE,pathlen:0','-addext','keyUsage=critical,keyCertSign']);
+ run(['x509','-req','-in','leaf.csr','-CA','beta.pem','-CAkey','beta.key','-CAcreateserial','-out','beta-leaf.pem','-days','1','-extfile','extensions']);
+ const betaRoot=der('beta'),betaTrust={root:betaRoot,rootSha256:createHash('sha256').update(betaRoot).digest('hex')};
+ const betaLeaf=der('beta-leaf');
+ for(const [certificate,anchor] of [[leaf,trust],[betaLeaf,betaTrust]]){
+  const card=fakeCard({certificate});
+  const session=await openSecureConnection(card,{trust:[trust,betaTrust]});
+  assert.equal(card.certReads,1);
+  assert.equal(session.authenticatedDevice.rootSha256,anchor.rootSha256);
+  await session.transmit(h('00a4040001aa'));
+  assert.equal(card.handshakes,1);
+  session.close();
+ }
+ await assert.rejects(openSecureConnection(fakeCard({certificate:betaLeaf}),{trust}),{code:'SCP_UNTRUSTED_DEVICE_CERTIFICATE'});
+ const tampered=betaLeaf.slice();tampered[tampered.length-1]^=1;
+ const untrusted=fakeCard({certificate:tampered});
+ await assert.rejects(openSecureConnection(untrusted,{trust:[trust,betaTrust]}),{code:'SCP_UNTRUSTED_DEVICE_CERTIFICATE'});
+ assert.equal(untrusted.certReads,1);
+ assert.equal(untrusted.handshakes,0);
+ const malformed=fakeCard({certificate:h('300a0000')});
+ await assert.rejects(openSecureConnection(malformed,{trust:[trust,betaTrust]}),{code:'SCP_INVALID_DEVICE_CERTIFICATE'});
+ assert.equal(malformed.handshakes,0);
 });

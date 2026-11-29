@@ -92,8 +92,23 @@ export async function openSecureConnection(conn,{trust,onStatus=()=>{}}){
  await ok(conn,0,0xa4,4,0,SD);
  const refs=elements(await ok(conn,0,0xca,0,0xe0)).filter(t=>t.tag===0xc0&&t.value[0]===0x13).map(t=>t.value.slice(0,2));
  if(refs.length!==1)throw Error('Expected one SCP11b device key');const ref=refs[0];
- const certs=elements(await ok(conn,0,0xca,0xbf,0x21,tlv(0xa6,tlv(0x83,ref)))).map(t=>t.raw);
- const verified=await validateChain(certs,trust);
+ const certificateData=await ok(conn,0,0xca,0xbf,0x21,tlv(0xa6,tlv(0x83,ref)));
+ let certs;
+ try{certs=elements(certificateData).map(t=>t.raw);}
+ catch(error){throw Object.assign(error,{code:'SCP_INVALID_DEVICE_CERTIFICATE'});}
+ // Try each explicitly configured anchor against the same card certificates.
+ // Only a trust mismatch permits another anchor. Format and policy errors
+ // still stop the connection before any applet session can start.
+ const anchors=Array.isArray(trust)?trust:[trust];
+ let verified,mismatch;
+ for(const anchor of anchors){
+  try{verified=await validateChain(certs,anchor);break;}
+  catch(error){
+   if(error.code!=='SCP_UNTRUSTED_DEVICE_CERTIFICATE')throw error;
+   mismatch=error;
+  }
+ }
+ if(!verified)throw mismatch||Error('No pinned SCP trust anchor configured');
  onStatus('Yubico certificate chain verified; waiting for applet session.');
  return {
   authenticatedDevice:Object.freeze({certificateSha256:verified.certificateSha256,rootSha256:verified.rootSha256}),
