@@ -43,6 +43,9 @@ document.getElementById('backup-link').onclick=event=>{event.preventDefault();wi
 
 let box=null,review=null,busy=false,page='',controller,timer,unlockAbort;
 const tell=s=>el('status').textContent=s;
+const tellLocal=s=>el('create-status').textContent=s;
+const tellDrive=s=>el('drive-status').textContent=s;
+const filename='sequoia-complete.encrypted.json';
 const verificationPresence=createVaultPresenceMonitor({
  probe:serial=>window.SequoiaSmartCardPiv.verifyVaultKeyPresence(serial),
  onTimeout:serial=>{
@@ -53,12 +56,22 @@ const verificationPresence=createVaultPresenceMonitor({
 window.addEventListener('focus',verificationPresence.refresh);
 document.addEventListener('visibilitychange',()=>{if(!document.hidden)void verificationPresence.refresh();});
 document.addEventListener('freeze',()=>{if(verificationPresence.serial)clearBackup();});
-function clear(){verificationPresence.stop();el('restore-success').hidden=true;el('restore').textContent='Restore into empty instance';box=null;review=null;verificationVault.lock();el('restore').disabled=true;el('save').disabled=true;el('upload').disabled=true;el('review').textContent='';el('approve').checked=false;methods(null);}
-function disconnect(){controller?.abort();drive.disconnect();clearTimeout(timer);el('auth').hidden=true;}
+function clear(){verificationPresence.stop();el('restore-success').hidden=true;el('restore').textContent='Restore into empty instance';box=null;review=null;verificationVault.lock();el('restore').disabled=true;el('save').disabled=true;tellLocal('');el('review').textContent='';el('approve').checked=false;methods(null);}
+function disconnect(){
+ controller?.abort();controller=null;drive.disconnect();el('auth').hidden=true;
+ page='';el('files').replaceChildren();el('more').hidden=true;
+ updateSourceActions();
+}
 function touch(){if(screen.hidden)return;clearTimeout(timer);timer=setTimeout(()=>{clearBackup();tell('Backup session cleared after inactivity.');},300000);}
-async function run(fn){if(busy)return;busy=true;try{await fn();touch();}catch(e){tell(e.message);}finally{busy=false;}}
+async function run(fn,onError=tell){
+ if(busy)return;
+ busy=true;updateSourceActions();touch();
+ try{await fn();touch();}
+ catch(error){onError(error.message);}
+ finally{busy=false;updateSourceActions();}
+}
 function select(value){clear();box=value;const record=recoveryVault(box,location.origin);methods(record);el('save').disabled=false;}
-function save(){const url=URL.createObjectURL(new Blob([JSON.stringify(box)],{type:'application/octet-stream'}));const a=document.createElement('a');a.href=url;a.download='sequoia-complete.encrypted.json';a.click();setTimeout(()=>URL.revokeObjectURL(url),1000);}
+function save(){const url=URL.createObjectURL(new Blob([JSON.stringify(box)],{type:'application/octet-stream'}));const a=document.createElement('a');a.href=url;a.download=filename;a.click();setTimeout(()=>URL.revokeObjectURL(url),1000);}
 function methods(record,id='methods'){
  const list=el(id),{methods,selected}=backupUnlockChoices(record,list.value);
  list.replaceChildren(...methods.map(w=>{
@@ -74,8 +87,20 @@ function methods(record,id='methods'){
 function updateSourceActions(){
  const pending=!!localStorage.getItem(PENDING),unlocked=!!backupVaultSession?.unlocked();
  el('source-unlock').hidden=pending||unlocked||!source;
- el('export').disabled=pending||!unlocked;
- el('back').disabled=pending;
+ const connected=drive.connected();
+ const canCreate=!busy&&!pending&&unlocked;
+ el('export').disabled=!canCreate;
+ el('back').disabled=pending||busy;
+ el('connect').disabled=busy;
+ el('disconnect').disabled=busy||!connected;
+ el('upload').disabled=!canCreate||!connected;
+ el('list').disabled=busy||!connected;
+ el('more').disabled=busy||!connected;
+ el('download').disabled=busy||!connected||!el('files').value;
+ el('drive-connection').textContent=!connected?'Google Drive is disconnected. Connect it on this page.':
+  pending?'Google Drive is connected. Finish the pending restore before creating a new backup.':
+  !unlocked?'Google Drive is connected. Unlock the source vault to create and upload a backup.':
+  'Google Drive is connected. Encrypted backups go to My Drive in the account you signed in with.';
 }
 
 // Only reader-discovery failures show this reminder. Never automatically retry
@@ -156,15 +181,23 @@ el('unlock').onclick=()=>run(async()=>{
  updateSourceActions();
  tell('Authenticator unlocked the vault. Keep the unlock key connected.');
 });
-el('export').onclick=()=>run(async()=>{
+async function createVerifiedBackup(){
+ if(!backupVaultSession?.unlocked()||localStorage.getItem(PENDING))throw Error('Unlock the source vault and finish any pending restore first.');
  clear();const snapshot=await capture(storage,location.origin);
- if(!backupVaultSession)throw Error('Unlock the current source vault first.');
  const candidate=await backupVaultSession.create(snapshot);
  if(await digest(snapshot)!==await digest(await capture(storage,location.origin))||!backupVaultSession.unlocked())
   throw Error('App data changed during export. Close other windows and retry.');
- select(candidate);el('upload').disabled=false;tell('Authenticator-protected backup verified against all source records. Save it before migration.');
-});
-el('save').onclick=()=>{if(box)save();};
+ select(candidate);
+ return candidate;
+}
+el('export').onclick=()=>run(async()=>{
+ await createVerifiedBackup();
+ tellLocal('Backup verified. Select Download encrypted backup (.json) to save it.');
+},tellLocal);
+el('save').onclick=()=>{
+ if(!box)return;
+ save();tellLocal('Download requested for '+filename+'. Check Chrome’s Downloads for the saved file or save prompt.');
+};
 el('file').onchange=()=>run(async()=>{clear();const f=el('file').files[0];if(!f||f.size>24*1024*1024)throw Error('Invalid backup file size');select(JSON.parse(await f.text()));tell('File loaded. Use its enrolled authenticator to verify.');});
 el('verify').onclick=()=>run(async()=>{
  const selected=box,verified=verificationVault;
@@ -197,14 +230,54 @@ el('restore').onclick=()=>run(async()=>{if(!review||!el('approve').checked)throw
  }catch(e){el('restore').disabled=!review;el('restore').textContent='Restore into empty instance';updateSourceActions();throw e;}
  el('restore').textContent='Restore complete';el('restore-success').hidden=false;el('restore-success').focus();
  tell('Restore complete. Keep the unlock key connected to continue using the vault.');review=null;el('restore').disabled=true;updateSourceActions();});
-el('connect').onclick=()=>run(async()=>{disconnect();controller=new AbortController();const clientId=getLoopbackClientId();const session=await runLoopbackPkceOAuth({clientId,clientSecret:getLoopbackClientSecret(clientId),scopes:[DRIVE_SCOPE],signal:controller.signal,onAuthUrl:url=>{el('auth').href=url;el('auth').hidden=false;}});drive.connect(session);el('auth').hidden=true;tell('Drive connected for app-created files only. No backup uploaded yet.');});
-el('disconnect').onclick=()=>{disconnect();tell('Drive session cleared.');};
-el('upload').onclick=()=>run(async()=>{if(!box)throw Error('Create a backup first');const result=await drive.upload(box);tell('Encrypted snapshot uploaded: '+result.name);});
-async function list(more=false){const result=await drive.list(more?page:'');if(!more)el('files').replaceChildren();for(const f of result.files||[]){const o=document.createElement('option');o.value=f.id;o.textContent=f.name+' · '+f.modifiedTime;el('files').append(o);}page=result.nextPageToken||'';el('more').hidden=!page;tell('Only backups accessible to this OAuth application are listed.');}
-el('list').onclick=()=>run(()=>list());el('more').onclick=()=>run(()=>list(true));
-el('download').onclick=()=>run(async()=>{select(await drive.download(el('files').value));save();tell('Encrypted file downloaded. Unlock with its enrolled authenticator and verify before restoring.');});
+el('connect').onclick=()=>run(async()=>{
+ disconnect();
+ const auth=new AbortController();controller=auth;
+ const clientId=getLoopbackClientId();
+ tellDrive('Complete Google sign-in to connect Drive for backups.');
+ try{
+  const session=await runLoopbackPkceOAuth({
+   clientId,clientSecret:getLoopbackClientSecret(clientId),scopes:[DRIVE_SCOPE],signal:auth.signal,
+   onAuthUrl:url=>{el('auth').href=url;el('auth').hidden=false;}
+  });
+  auth.signal.throwIfAborted();
+  drive.connect(session);tellDrive('');
+ }finally{if(controller===auth){controller=null;el('auth').hidden=true;}}
+},tellDrive);
+el('disconnect').onclick=()=>{disconnect();tellDrive('');};
+el('upload').onclick=()=>run(async()=>{
+ drive.assertConnected();
+ tellDrive('Creating and verifying an encrypted backup…');
+ // The Drive action always captures current data. An older local export or
+ // an archive staged for restore cannot become the upload by accident.
+ const candidate=await createVerifiedBackup();
+ tellLocal('A verified backup is ready to download as a local copy.');
+ tellDrive('Uploading the verified encrypted backup to My Drive…');
+ let result;
+ try{result=await drive.upload(candidate);}
+ catch(error){
+  if(error instanceof TypeError)throw Error('Google Drive did not confirm the upload. Check My Drive before retrying.');
+  throw error;
+ }
+ tellDrive('Uploaded to My Drive as '+result.name+'.');
+},tellDrive);
+async function list(more=false){
+ const result=await drive.list(more?page:'');
+ if(!more)el('files').replaceChildren();
+ for(const f of result.files||[]){const o=document.createElement('option');o.value=f.id;o.textContent=f.name+' · '+f.modifiedTime;el('files').append(o);}
+ page=result.nextPageToken||'';el('more').hidden=!page;
+ tellDrive(el('files').options.length?'Select a Drive backup to download and verify.':'No complete encrypted backups found in this Drive account.');
+}
+el('files').onchange=updateSourceActions;
+el('list').onclick=()=>run(()=>list(),tellDrive);el('more').onclick=()=>run(()=>list(true),tellDrive);
+el('download').onclick=()=>run(async()=>{
+ select(await drive.download(el('files').value));
+ save();
+ tellDrive('Backup loaded. Chrome also requested a local download.');
+ tell('Select an enrolled unlock method and verify the backup before restoring.');
+},tellDrive);
 function clearBackup(){
- unlockAbort?.abort();disconnect();clear();el('file').value='';
+ clearTimeout(timer);unlockAbort?.abort();disconnect();clear();tellDrive('');el('file').value='';
 }
 function returnToApp(){
  if(busy||localStorage.getItem(PENDING))return;

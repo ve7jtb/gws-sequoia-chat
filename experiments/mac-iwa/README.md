@@ -2977,6 +2977,14 @@ FIDO PRF and PIV methods, including hybrid and classical PIV wrappers, with save
 names and YubiKey serials where available. Export can reuse an unlocked vault,
 and a verified restore carries the unlocked session into the app.
 
+For a local copy, select **Create and verify encrypted backup**, then
+**Download encrypted backup (.json)**. Chrome uses its configured download
+location or asks where to save the file. To save directly to Drive, connect
+Google Drive on the backup page and select **Create and upload encrypted
+backup**. This creates and verifies a fresh backup, then saves the encrypted
+file in My Drive for the account you connected. The IWA supports Drive
+backups up to 5 MiB. Larger backups can use the local download.
+
 Restore refuses conflicting destination data, supports an interrupted identical
 restore, and checks all records by readback. A pending marker blocks ordinary
 startup until restore completes. Close other app windows before capture. The
