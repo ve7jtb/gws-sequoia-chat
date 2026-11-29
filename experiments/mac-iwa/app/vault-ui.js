@@ -403,6 +403,8 @@ registerBackupVaultSession(createBackupVaultAccess({
 
 // Read-only gate for the experimental in-memory Google session.
 window.vaultIsUnlocked=vaultStillUnlocked;
+// Bound child windows can report input. touch() still checks the SCP11b deadline.
+window.noteVaultActivity=touch;
 window.monitoredVaultUnlockSerial=()=>vaultStillUnlocked()?presence.serial:null;
 // A monitored vault keeps its unlock key attached. Select a different card
 // before inspecting empty slots; reader order cannot choose the target.

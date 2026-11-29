@@ -69,11 +69,21 @@ test('file key survives vault restore, with ciphertext scoped to the original va
   async list(vaultId){return [...records.values()].filter(row=>row.vaultId===vaultId);},
   async read(vaultId,id){return records.get(vaultId+id);},
   async add(row){records.set(row.vaultId+row.id,row);},
-  async replace(row,revision){
+  async replace(row,revision,signal,draftId){
    const key=row.vaultId+row.id;
    const current=records.get(key);
    if(!current?.nameIv.every((byte,i)=>byte===revision[i]))throw Error('File changed.');
+   signal?.throwIfAborted();
+   if((current.draft?.id??null)!==draftId)throw Error('Draft changed.');
    records.set(key,row);
+  },
+  async writeDraft(vaultId,id,keyId,draft,revision,draftId,signal){
+   const current=records.get(vaultId+id);
+   signal?.throwIfAborted();
+   if(current?.keyId!==keyId||!current.nameIv.every((byte,i)=>byte===revision[i]))throw Error('File changed.');
+   if((current.draft?.id??null)!==draftId)throw Error('Draft changed.');
+   if(draft)current.draft=draft;
+   else delete current.draft;
   },
   async remove(vaultId,id){records.delete(vaultId+id);},
  };
@@ -134,6 +144,39 @@ test('file key survives vault restore, with ciphertext scoped to the original va
  assert.deepEqual(fresh.revision,newRevision);
  assert.notDeepEqual((await storage.read(backup.id,id)).nameBox,before.nameBox);
  assert.equal((await restored.list()).length,2);
+
+ const encode=text=>new TextEncoder().encode(text),decode=data=>new TextDecoder().decode(data);
+ const unsaved='Draft heading and unsaved text';
+ const editor=await restored.openEditor(id);
+ assert.equal(editor.draft,null);
+ const draftId=await restored.saveDraft(id,encode(unsaved),editor.revision,editor.draftId);
+ const row=await storage.read(backup.id,id);
+ assert.notEqual(row.draft.id,id);
+ assert(!decode(await row.draft.fileBox.arrayBuffer()).includes(unsaved));
+ assert.equal(decode((await restored.open(id)).plain),updated);
+ await assert.rejects(restored.saveDraft(id,encode('stale editor'),editor.revision,null),/Draft changed/);
+ await assert.rejects(restored.replace(id,editor.name,encode('stale save'),editor.revision),/Draft changed/);
+ const otherId=known.find(row=>row.name==='empty.bin').id;
+ const otherRow=await storage.read(backup.id,otherId);
+ otherRow.draft=row.draft;
+ await assert.rejects(restored.openEditor(otherId),/does not match this file/);
+ delete otherRow.draft;
+ vault.lock();
+ await assert.rejects(restored.openEditor(id),/Unlock/);
+ await assert.rejects(restored.saveDraft(id,encode('locked edit'),editor.revision,draftId),/Unlock/);
+ const savedVault=structuredClone(backup);
+ await vault.unlock(savedVault,wrapper.id,secret);
+ const reopened=await service().openEditor(id);
+ assert.equal(decode(reopened.plain),updated);
+ assert.equal(decode(reopened.draft),unsaved);
+ assert.equal(reopened.draftId,draftId);
+ await restored.saveDraft(id,null,reopened.revision,reopened.draftId);
+ assert.equal((await restored.openEditor(id)).draft,null);
+ const nextDraft=await restored.saveDraft(id,encode(unsaved),reopened.revision,null);
+ await restored.replace(id,reopened.name,encode(unsaved),reopened.revision,undefined,nextDraft);
+ assert.equal((await restored.openEditor(id)).draft,null);
+ assert.equal(decode((await restored.open(id)).plain),unsaved);
+
  await restored.remove(id);
  await assert.rejects(restored.replace(id,fresh.name,Uint8Array.of(99),fresh.revision),/File changed/);
  assert.equal((await restored.list()).length,1);

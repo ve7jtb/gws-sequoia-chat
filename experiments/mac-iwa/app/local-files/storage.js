@@ -38,6 +38,24 @@ export function createLocalFileStorage(){
    });
   }finally{db.close();}
  }
+ function edit(id,keyId,revision,draftId,signal,write){
+  return transact('readwrite',signal,(rows,_done,fail)=>{
+   const request=rows.get(id);
+   request.onsuccess=()=>{
+    const existing=request.result;
+    if(!existing||existing.keyId!==keyId||!(existing.nameIv instanceof Uint8Array)||
+       existing.nameIv.length!==revision.length||!existing.nameIv.every((byte,i)=>byte===revision[i])){
+     fail('This file changed or was removed. Reopen it before saving.');
+     return;
+    }
+    if((existing.draft?.id??null)!==draftId){
+     fail('This draft changed in another window. Reopen the file before saving.');
+     return;
+    }
+    write(rows,existing);
+   };
+  });
+ }
  return {
   list:(vaultId,signal)=>transact('readonly',signal,(rows,done)=>{
    const request=rows.index('vault').getAll(vaultId,maxFiles+1);
@@ -55,18 +73,12 @@ export function createLocalFileStorage(){
     rows.add(row);
    };
   }),
-  replace:(row,revision,signal)=>transact('readwrite',signal,(rows,_done,fail)=>{
-   // Compare and write in the same transaction so another window cannot be overwritten.
-   const request=rows.get([row.vaultId,row.id]);
-   request.onsuccess=()=>{
-    const existing=request.result;
-    if(!existing||existing.keyId!==row.keyId||!(existing.nameIv instanceof Uint8Array)||
-       existing.nameIv.length!==revision.length||!existing.nameIv.every((byte,i)=>byte===revision[i])){
-     fail('This file changed or was removed. Reopen it before saving.');
-     return;
-    }
-    rows.put(row);
-   };
+  // A file and its optional draft share a row so save and delete cannot orphan a draft.
+  replace:(row,revision,signal,draftId)=>edit([row.vaultId,row.id],row.keyId,revision,draftId,signal,rows=>rows.put(row)),
+  writeDraft:(vaultId,id,keyId,draft,revision,draftId,signal)=>edit([vaultId,id],keyId,revision,draftId,signal,(rows,existing)=>{
+   if(draft)existing.draft=draft;
+   else delete existing.draft;
+   rows.put(existing);
   }),
   remove:(vaultId,id,signal)=>transact('readwrite',signal,rows=>{rows.delete([vaultId,id]);}),
  };

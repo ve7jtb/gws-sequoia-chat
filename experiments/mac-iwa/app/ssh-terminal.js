@@ -8,6 +8,12 @@ const initialFont=14,minFont=10,maxFont=30;
 let port,terminal,observer,fit,resizeFrame,closed=false;
 
 const picker=createTransferPicker({document,send:message=>port?.postMessage(message)});
+// Xterm can send protocol replies from onData in response to server output.
+// Only trusted input events from the terminal surface count as user activity.
+function reportActivity(event){
+ if(event.isTrusted&&terminal&&!terminal.options.disableStdin)port.postMessage({type:'activity'});
+}
+for(const type of ['keydown','input','paste'])container.addEventListener(type,reportActivity,{capture:true});
 
 function clearTerminal(){
  if(closed)return;

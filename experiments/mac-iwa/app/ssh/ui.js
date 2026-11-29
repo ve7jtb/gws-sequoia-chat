@@ -368,7 +368,10 @@ export function initializeSsh({window,document}){
      session:()=>connection.session,store:()=>window.localFiles,guard,
      reply:(id,detail)=>view?.transferResult(id,detail),
     });
-    view=openTerminalWindow({window,onInput:input,onTransfer:connection.files.request,onResize:(rows,cols)=>{
+    view=openTerminalWindow({window,onInput:input,onActivity:()=>{
+     if(connections.has(connection)&&connection.session?.ready&&window.vaultIsUnlocked?.())
+      window.noteVaultActivity?.();
+    },onTransfer:connection.files.request,onResize:(rows,cols)=>{
      dimensions=[rows,cols];
      if(connections.has(connection)&&window.vaultIsUnlocked?.())connection.session?.resize(rows,cols);
     },onClose:()=>{

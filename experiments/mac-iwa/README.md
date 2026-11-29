@@ -185,7 +185,10 @@ links. The line being edited shows its original Markdown markers, and **Inline
 formatting** switches to source view. **Preview** formats every line in a
 read-only view. **Back to editing** returns to the same draft. The editor
 works offline, and links are inert. Locking the vault closes the editor and
-discards unsaved edits.
+keeps the latest encrypted draft on this device. Reopen the file after
+unlocking to recover it. Typing in the editor resets the inactivity timer.
+**Save encrypted** replaces the file and clears its draft. **Discard draft**
+returns to the saved version.
 
 Vault backups carry the file key. The encrypted file records stay in this
 browser profile, so restoring the vault alone does not restore those records

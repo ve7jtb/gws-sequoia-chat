@@ -1,6 +1,6 @@
 // The main window owns the SSH connection and vault. This view receives only
 // terminal output, connection labels and transfer metadata.
-export function openTerminalWindow({window,onInput,onResize,onClose,onTransfer}){
+export function openTerminalWindow({window,onInput,onActivity,onResize,onClose,onTransfer}){
  const origin=window.location.origin;
  const popup=window.open('/ssh-terminal.html','_blank','popup,width=940,height=620');
  if(!popup)throw Error('The SSH terminal window could not open. Allow pop-ups for this app and try again.');
@@ -35,6 +35,7 @@ export function openTerminalWindow({window,onInput,onResize,onClose,onTransfer})
    }
    if(data?.type==='closed'){dismissed();return;}
    if(!initialized)return;
+   if(data?.type==='activity'){onActivity?.();return;}
    if(data?.type==='file-transfer'&&Number.isSafeInteger(data.id)&&onTransfer){
     const {id,op,directory,name,fileId}=data;
     const validPath=typeof directory==='string'&&directory.length>0&&directory.length<=4096;

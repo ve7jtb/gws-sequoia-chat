@@ -85,6 +85,7 @@ export function connectSsh({host,port,username,publicKey,additionalPublicKey,ent
  worker.postMessage({type:'connect',...target,username,publicKey,additionalPublicKey,authorizeKey});
  return {
   close,
+  get ready(){return ready&&!closed;},
   async transfer(op,fields,signal){
    check();signal?.throwIfAborted();
    if(!ready||authorizeKey||!hostAccepted)throw Error('Connect SSH before transferring files.');
