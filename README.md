@@ -11,6 +11,11 @@ triggered auto-lock. SN# 41088108 remained the default, and macOS blocked
 the independent post-test hardware audit.
 [Mac test results](experiments/mac-iwa/README.md#macos-alternate-piv-auto-lock-02078-testing)
 
+**IWA 0.20.78 passed the Markdown Preview test on macOS Chromium.**
+The sample file rendered headings, emphasis, inline code, links, and bullets.
+Unsaved edits survived switching from Preview back to editing.
+[Markdown Preview test](experiments/mac-iwa/README.md#macos-markdown-preview-02078-testing)
+
 **IWA 0.20.53 passed backup-first Level 3 provisioning and on-key restore**
 on YubiKey SN# 41088108. The IWA issued and verified the S/MIME and experimental
 NIST v6 certificates in software without a PIN or touch, then imported ten keys

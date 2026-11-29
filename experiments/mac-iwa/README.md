@@ -181,9 +181,10 @@ reopen it to get the current version before saving.
 
 Markdown uses inline formatting for headings, emphasis, lists, quotes, code and
 links. The line being edited shows its original Markdown markers, and **Inline
-formatting** switches to source view. Formatting does not change the saved
-Markdown or fetch linked content. The editor is bundled in the signed IWA and
-works offline. Locking the vault closes the editor and discards unsaved edits.
+formatting** switches to source view. **Preview** formats every line in a
+read-only view. **Back to editing** returns to the same draft. The editor
+works offline, and links are inert. Locking the vault closes the editor and
+discards unsaved edits.
 
 Vault backups carry the file key. The encrypted file records stay in this
 browser profile, so restoring the vault alone does not restore those records
@@ -3073,6 +3074,18 @@ screen still selected SN# 41088108 as the default.
 The test made no changes to the YubiKey keys or policies. macOS denied HID
 access during the independent post-test hardware audit, so a before-and-after
 policy comparison could not be completed.
+[Signed 0.20.78 Testing release](https://github.com/ve7jtb/gws-sequoia-chat/releases/tag/iwa-v0.20.78)
+
+#### macOS Markdown Preview (0.20.78 Testing)
+
+On macOS Chromium, the IWA opened an encrypted sample `.md` file in the
+CodeMirror window. **Preview** visibly rendered headings, bold, italics,
+inline code, links, and bullets. A new heading and bold line added without
+saving also appeared formatted in Preview.
+
+After choosing **Back to editing** and turning off inline formatting, both
+additions were still present with their original Markdown markers. The
+editor still showed **Unsaved changes** and offered **Save encrypted**.
 [Signed 0.20.78 Testing release](https://github.com/ve7jtb/gws-sequoia-chat/releases/tag/iwa-v0.20.78)
 
 #### Chromebook Google Drive restore with hybrid PIV (0.20.68 Testing)
