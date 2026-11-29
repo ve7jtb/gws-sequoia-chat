@@ -174,8 +174,9 @@ combines both shared secrets and derives separate AES-256-GCM keys for the
 filename and file contents. IndexedDB stores the encrypted envelopes in the
 current browser profile, up to 32 files of 16 MiB each.
 
-Choose **Edit** beside a UTF-8 text or Markdown file to open it in a separate
-CodeMirror window. **Save encrypted** (Command-S or Ctrl-S) replaces the original
+In the 0.20.78 Testing build, choose **Edit** beside a UTF-8 text or Markdown
+file to open it in a separate CodeMirror window. **Save encrypted**
+(Command-S or Ctrl-S) replaces the original
 encrypted file. If another window replaces or removes the file while it is open,
 reopen it to get the current version before saving.
 
