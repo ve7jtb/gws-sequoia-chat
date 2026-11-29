@@ -1,6 +1,13 @@
 {
   "versions": [
     {
+      "version": "0.20.78",
+      "channels": [
+        "testing"
+      ],
+      "src": "https://github.com/ve7jtb/gws-sequoia-chat/releases/download/iwa-v0.20.78/sequoia-lab.swbn"
+    },
+    {
       "version": "0.20.77",
       "channels": [
         "testing"
