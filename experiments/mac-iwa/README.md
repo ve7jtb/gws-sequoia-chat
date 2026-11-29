@@ -3113,6 +3113,23 @@ additions were still present with their original Markdown markers. The
 editor still showed **Unsaved changes** and offered **Save encrypted**.
 [Signed 0.20.78 Testing release](https://github.com/ve7jtb/gws-sequoia-chat/releases/tag/iwa-v0.20.78)
 
+#### macOS Gmail sender copy and recipient-only delivery (0.20.81 Testing)
+
+The updated Mac IWA sent two synthetic OpenPGP v6 messages through Gmail
+using a vault-protected signing identity and a separate test recipient.
+
+- With **Encrypt to myself as well** selected by default, the delivered
+  ciphertext matched both keys. The Mac IWA opened the Gmail delivery with
+  **My signed copy**, displayed the original subject and body, and reported
+  **Signature: Valid**.
+- With **Encrypt to myself as well** cleared, the delivered ciphertext matched
+  only the recipient's key. Standalone Sequoia decrypted the message with that
+  key and verified the sender's signature. The signed subject, routing headers,
+  and body matched the test message.
+
+The temporary recipient trust was removed from the IWA after sending.
+[Signed 0.20.81 Testing release](https://github.com/ve7jtb/gws-sequoia-chat/releases/tag/iwa-v0.20.81)
+
 #### Chromebook Google Drive restore with hybrid PIV (0.20.68 Testing)
 
 The Chromebook restored the complete encrypted Google Drive backup over Web
