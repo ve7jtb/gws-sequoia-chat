@@ -2992,6 +2992,17 @@ Drive backup list is separate from OpenPGP files and accepts only encrypted
 backup envelopes. In-memory drafts/tokens are excluded. Automated tests cover
 restoration, wrong authenticator, tampering, conflicts and interrupted recovery.
 
+#### macOS one-step Google Drive backup (0.20.82 Testing)
+
+After updating to 0.20.82 on the Mac, Chromium IWA Lab needed a full restart
+to load the new backup controls and scripts together. With the vault
+unlocked and Google Drive connected on the backup page, one selection of
+**Create and upload encrypted backup** created, verified, and uploaded a
+fresh encrypted backup. The backup appeared in the IWA's Drive list, and
+Google Drive showed the same 1.8 MB encrypted JSON file in **My Drive**,
+owned by the signed-in personal account.
+[Signed 0.20.82 Testing release](https://github.com/ve7jtb/gws-sequoia-chat/releases/tag/iwa-v0.20.82)
+
 #### macOS Google Drive restore with hybrid PIV (0.20.68 Testing)
 
 On November 28, 2026, Chromium IWA Lab downloaded the complete encrypted
