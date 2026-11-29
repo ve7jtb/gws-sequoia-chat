@@ -5,7 +5,7 @@ import vm from 'node:vm';
 import {createBackupDrive, DRIVE_SCOPE} from '../app/backup-drive.js';
 
 const source=readFileSync(new URL('../app/backup-ui.js',import.meta.url),'utf8');
-function backupPage({hasVault=true,pending=false,beforeLoad=async()=>{},beforeVerify=async()=>{}}={}){
+function backupPage({hasVault=true,pending=false,beforeLoad=async()=>{},beforeVerify=async()=>{},beforeSignIn=async()=>{}}={}){
  const nodes=new Map(),events=new Map(),downloads=[],uploads=[];
  let unlocked=hasVault&&!pending,captures=0,revision=1,uploadStatus=200;
  const node=id=>{
@@ -41,7 +41,7 @@ function backupPage({hasVault=true,pending=false,beforeLoad=async()=>{},beforeVe
   capture:async()=>{captures++;return {revision};}, digest:async value=>JSON.stringify(value),
   browserStorage:()=>({}), recoveryVault:()=>({wrappers:methods}), PENDING:'pending',
   createBackupDrive:()=>drive, DRIVE_SCOPE,
-  runLoopbackPkceOAuth:async()=>({scope:DRIVE_SCOPE,token:'fixture-token',expiresIn:3600}),
+  async runLoopbackPkceOAuth(){await beforeSignIn();return {scope:DRIVE_SCOPE,token:'fixture-token',expiresIn:3600};},
   getLoopbackClientId(){},getLoopbackClientSecret(){},
   backupVaultSession:{unlocked:()=>unlocked,async create(snapshot){
    return {format:'sequoia-complete-backup',version:2,cipher:'sealed-revision-'+snapshot.revision};
@@ -164,4 +164,26 @@ test('Drive load and verification show progress and confirm each successful step
  assert.match(p.node('verify-status').textContent,/^Backup verified\./);
  assert.equal(p.node('restore').disabled,false);
  assert.deepEqual(p.downloads,[]);
+});
+
+test('the backup page reconnects through the same button and clears the old session first',async()=>{
+ const signIn=Promise.withResolvers();
+ let attempts=0;
+ const p=backupPage({beforeSignIn:()=>{if(++attempts===2)return signIn.promise;}});
+ await p.window.openEncryptedBackup();
+ const button=p.node('connect');
+ assert.equal(button.textContent,'Connect Google Drive');
+ await button.onclick();
+ assert.equal(button.textContent,'Reconnect Google Drive');
+ assert.equal(p.node('list').disabled,false);
+
+ const reconnecting=button.onclick();
+ assert.match(p.node('drive-connection').textContent,/disconnected/);
+ assert.equal(p.node('list').disabled,true);
+ assert.equal(button.disabled,true);
+ signIn.resolve();
+ await reconnecting;
+ assert.equal(button.textContent,'Reconnect Google Drive');
+ assert.equal(p.node('list').disabled,false);
+ assert.equal(button.disabled,false);
 });

@@ -106,7 +106,7 @@ function updateSourceActions(){
  el('export').disabled=!canCreate;
  el('back').disabled=pending||busy;
  el('connect').disabled=busy;
- el('disconnect').disabled=busy||!connected;
+ el('connect').textContent=connected?'Reconnect Google Drive':'Connect Google Drive';
  el('upload').disabled=!canCreate||!connected;
  el('list').disabled=busy||!connected;
  el('more').disabled=busy||!connected;
@@ -260,7 +260,6 @@ el('connect').onclick=()=>run(async()=>{
   drive.connect(session);tellDrive('');
  }finally{if(controller===auth){controller=null;el('auth').hidden=true;}}
 },tellDrive);
-el('disconnect').onclick=()=>{disconnect();tellDrive('');};
 el('upload').onclick=()=>run(async()=>{
  drive.assertConnected();
  tellDrive('Creating and verifying an encrypted backup…');
