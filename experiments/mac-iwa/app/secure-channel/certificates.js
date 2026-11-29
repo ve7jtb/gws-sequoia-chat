@@ -74,7 +74,11 @@ export async function validateChain(cardDer,{root,rootSha256,intermediates=[],re
    try{valid(p);if(await verify(c,p)&&await walk(p,[...seen,c.der],below+(c.ca?1:0),policies,policySeen))return true;}catch{/* Try only another signed issuer path, never another trust root. */}
   }return false;
  }
- if(!await walk(leaf,[],0,requiredPolicyOids,false))throw Error('Device certificate is not trusted by the pinned Yubico root');
+ if(!await walk(leaf,[],0,requiredPolicyOids,false)){
+  const error=Error('Device certificate is not trusted by the pinned Yubico root');
+  error.code='SCP_UNTRUSTED_DEVICE_CERTIFICATE';
+  throw error;
+ }
  const p=elements(one(leaf.spki,48).value),a=elements(p[0].value);if(hex(a[0]?.value||[])!=='2a8648ce3d0201'||hex(a[1]?.value||[])!=='2a8648ce3d030107'||p[1]?.tag!==3||p[1].value.length!==66||p[1].value[0]!==0||p[1].value[1]!==4)throw Error('SCP11 requires a P-256 device key');
  return {publicKey:p[1].value.slice(1),certificateSha256:hex(await sha256(leaf.der)),rootSha256};
 }

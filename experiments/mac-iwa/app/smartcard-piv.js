@@ -396,7 +396,18 @@ async function withPivSession(expectedSerial, fn, {exclusive=false,trace,discove
         // Expose only transmit to the channel and trace command headers only.
         const raw=trace?{transmit:apdu=>trace(conn,apdu)}:conn;
         if(!global.SequoiaSecureChannel && global.document?.getElementById('secure-yubikey-connection'))throw Error('Secure-channel policy is not ready');
-        secured = await global.SequoiaSecureChannel?.acquire(raw,{quiet:presence});
+        try{secured = await global.SequoiaSecureChannel?.acquire(raw,{quiet:presence});}
+        catch(error){
+          if(error.code!=='SCP_UNTRUSTED_DEVICE_CERTIFICATE'||
+             !expectedSerial||ordered.length<2||presence||enumerate)throw error;
+          // A non-PIV device may fail before SCP even reaches applet selection.
+          // A public SELECT can only exclude a reader that explicitly reports
+          // no PIV applet; it never authenticates a reader or authorizes a PIN.
+          let response;
+          try{response=splitSw(await raw.transmit(buildSelectPivApdu()));}catch{throw error;}
+          if(response.sw1!==0x6a||response.sw2!==0x82||response.data.length)throw error;
+          lastError=error;matched=false;return 'leave';
+        }
         if(presence&&!secured?.authenticated)throw Error('SCP11b presence verification unavailable.');
         const channel = secured?.connection || raw;
         const sel = await transmitChained(channel, buildSelectPivApdu());

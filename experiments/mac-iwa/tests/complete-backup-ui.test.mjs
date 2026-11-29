@@ -6,13 +6,13 @@ import {createBackupDrive, DRIVE_SCOPE} from '../app/backup-drive.js';
 
 const source=readFileSync(new URL('../app/backup-ui.js',import.meta.url),'utf8');
 function backupPage({hasVault=true,pending=false,beforeLoad=async()=>{},beforeVerify=async()=>{},beforeSignIn=async()=>{}}={}){
- const nodes=new Map(),events=new Map(),downloads=[],uploads=[];
+ const nodes=new Map(),events=new Map(),downloads=[],uploads=[],filePicks=[];
  let unlocked=hasVault&&!pending,captures=0,revision=1,uploadStatus=200;
  const node=id=>{
   if(!nodes.has(id))nodes.set(id,{value:'',options:[],hidden:true,disabled:true,textContent:'',
    closest(){return this;},before(){},after(){},close(){this.open=false;},append(o){this.options.push(o);this.value||=o.value;},
    replaceChildren(){this.options=[];this.value='';},
-   click(){if(this.download)downloads.push(this.download);},
+   click(){if(this.download)downloads.push(this.download);if(id==='backup-file')filePicks.push(id);},
   });
   return nodes.get(id);
  };
@@ -57,7 +57,7 @@ function backupPage({hasVault=true,pending=false,beforeLoad=async()=>{},beforeVe
   localStorage:{getItem:key=>pending&&key==='pending'?'restore-digest':null},
   Blob,AbortController,URL,setTimeout(){},clearTimeout(){},
  });
- return {window,node:id=>node('backup-'+id),downloads,uploads,captures:()=>captures,
+ return {window,node:id=>node('backup-'+id),downloads,uploads,filePicks,captures:()=>captures,
   revision:n=>{revision=n;},uploadStatus:n=>{uploadStatus=n;},
   lock(){unlocked=false;events.get('iwa-vault-locked')();},
  };
@@ -111,13 +111,21 @@ test('first-run restore offers to load a Drive backup without creating or saving
  assert.equal(p.node('source-unlock').hidden,true);
  assert.equal(p.node('restore-intro').hidden,false);
  assert.equal(p.node('save').disabled,true);
+ assert.equal(p.node('restore-sources').hidden,false);
+ assert.equal(p.node('drive-options').hidden,true);
+ assert.equal(p.node('file-options').hidden,true);
+ assert.equal(p.node('verify-options').hidden,true);
 
- await p.node('connect').onclick();
+ await p.node('restore-drive').onclick();
+ assert.equal(p.node('restore-sources').hidden,true);
+ assert.equal(p.node('drive-options').hidden,false);
+ assert.equal(p.node('drive-restore-options').hidden,false);
+ assert.equal(p.node('file-options').hidden,true);
+ assert.equal(p.node('verify-options').hidden,false);
  assert.equal(p.node('list').disabled,false);
  assert.equal(p.node('upload').disabled,true);
  await p.node('list').onclick();
  assert.equal(p.node('download').disabled,false);
- assert.equal(p.node('download').textContent,'Load selected backup for restore');
  await p.node('download').onclick();
  assert.equal(p.node('verify').disabled,false);
  assert.equal(p.node('save').disabled,true);
@@ -142,7 +150,7 @@ test('Drive load and verification show progress and confirm each successful step
   beforeVerify:()=>{verifying.resolve();return verify.promise;},
  });
  await p.window.openEncryptedBackup();
- await p.node('connect').onclick();
+ await p.node('restore-drive').onclick();
  await p.node('list').onclick();
 
  const loading=p.node('download').onclick();
@@ -173,7 +181,7 @@ test('the backup page reconnects through the same button and clears the old sess
  await p.window.openEncryptedBackup();
  const button=p.node('connect');
  assert.equal(button.textContent,'Connect Google Drive');
- await button.onclick();
+ await p.node('restore-drive').onclick();
  assert.equal(button.textContent,'Reconnect Google Drive');
  assert.equal(p.node('list').disabled,false);
 
@@ -186,4 +194,32 @@ test('the backup page reconnects through the same button and clears the old sess
  assert.equal(button.textContent,'Reconnect Google Drive');
  assert.equal(p.node('list').disabled,false);
  assert.equal(button.disabled,false);
+});
+
+
+test('local restore opens the file picker immediately and switching clears the staged backup',async()=>{
+ let signIns=0;
+ const p=backupPage({hasVault:false,beforeSignIn:()=>{signIns++;}});
+ await p.window.openEncryptedBackup();
+ p.node('restore-file').onclick();
+ assert.deepEqual(p.filePicks,['backup-file']);
+ assert.equal(p.node('drive-options').hidden,true);
+ assert.equal(p.node('file-options').hidden,false);
+ assert.equal(signIns,0);
+
+ p.node('file').files=[{size:20,text:async()=>JSON.stringify({cipher:'local-ciphertext'})}];
+ await p.node('file').onchange();
+ assert.equal(p.node('verify').disabled,false);
+ await p.node('verify').onclick();
+ assert.match(p.node('verify-status').textContent,/^Backup verified\./);
+ p.node('change-source').onclick();
+ assert.equal(p.node('restore-sources').hidden,false);
+ assert.equal(p.node('restore').disabled,true);
+ assert.equal(p.node('review').textContent,'');
+
+ await p.node('restore-drive').onclick();
+ assert.equal(signIns,1);
+ assert.equal(p.node('file-options').hidden,true);
+ assert.equal(p.node('file').value,'');
+ assert.equal(p.node('verify').disabled,true);
 });
