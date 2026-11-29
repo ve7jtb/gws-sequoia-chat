@@ -5,12 +5,12 @@ import vm from 'node:vm';
 import {createBackupDrive, DRIVE_SCOPE} from '../app/backup-drive.js';
 
 const source=readFileSync(new URL('../app/backup-ui.js',import.meta.url),'utf8');
-function backupPage({hasVault=true,pending=false}={}){
+function backupPage({hasVault=true,pending=false,beforeLoad=async()=>{},beforeVerify=async()=>{}}={}){
  const nodes=new Map(),events=new Map(),downloads=[],uploads=[];
  let unlocked=hasVault&&!pending,captures=0,revision=1,uploadStatus=200;
  const node=id=>{
   if(!nodes.has(id))nodes.set(id,{value:'',options:[],hidden:true,disabled:true,textContent:'',
-   closest(){return this;},before(){},after(){},append(o){this.options.push(o);this.value||=o.value;},
+   closest(){return this;},before(){},after(){},close(){this.open=false;},append(o){this.options.push(o);this.value||=o.value;},
    replaceChildren(){this.options=[];this.value='';},
    click(){if(this.download)downloads.push(this.download);},
   });
@@ -21,24 +21,34 @@ function backupPage({hasVault=true,pending=false}={}){
    uploads.push(options.body);
    return Response.json({id:'test-backup',name:'backup.encrypted.json'},{status:uploadStatus});
   }
-  if(url.endsWith('?alt=media'))return Response.json({format:'sequoia-complete-backup',version:2,cipher:'existing-backup'});
+  if(url.endsWith('?alt=media')){
+   await beforeLoad();
+   return Response.json({format:'sequoia-complete-backup',version:2,cipher:'existing-backup'});
+  }
   assert.match(url,/\/drive\/v3\/files\?/);
   return Response.json({files:[{id:'test-backup',name:'backup.encrypted.json',modifiedTime:'2026-11-29'}]});
  }});
+ const methods=[{id:'test-method',type:'prf',binding:{}}];
  const deps={
-  Vault:class{lock(){}},
+  Vault:class{lock(){this.unlocked=false;}},
+  async unlockBackup(_record,_method,vault){vault.unlocked=true;return {serial:'fixture-only'};},
+  async unseal(){
+   await beforeVerify();
+   return {origin:'isolated-app://test',databases:[],settings:[]};
+  },
+  monitoredVaultSerial:serial=>serial,
   load:async()=>hasVault?{}:null, evaluate(){}, extensionRp(){},
   capture:async()=>{captures++;return {revision};}, digest:async value=>JSON.stringify(value),
-  browserStorage:()=>({}), recoveryVault:()=>({}), PENDING:'pending',
+  browserStorage:()=>({}), recoveryVault:()=>({wrappers:methods}), PENDING:'pending',
   createBackupDrive:()=>drive, DRIVE_SCOPE,
   runLoopbackPkceOAuth:async()=>({scope:DRIVE_SCOPE,token:'fixture-token',expiresIn:3600}),
   getLoopbackClientId(){},getLoopbackClientSecret(){},
   backupVaultSession:{unlocked:()=>unlocked,async create(snapshot){
    return {format:'sequoia-complete-backup',version:2,cipher:'sealed-revision-'+snapshot.revision};
   }},
-  backupUnlockChoices:record=>record?{methods:[{id:'test-method'}],selected:'test-method'}:{methods:[],selected:null},
+  backupUnlockChoices:record=>record?{methods,selected:'test-method'}:{methods:[],selected:null},
   detailedUnlockMethodLabel:()=> 'Test unlock method',
-  createVaultPresenceMonitor:()=>({stop(){}}),
+  createVaultPresenceMonitor:()=>({stop(){},start(){},check(){}}),
  };
  const window={addEventListener:(name,fn)=>events.set(name,fn)};
  vm.runInNewContext(source.replace(/^import .*;$/gm,''),{...deps,window,
@@ -124,4 +134,34 @@ test('interrupted restore keeps backup creation hidden even after a vault record
  assert.equal(p.node('upload-options').hidden,true);
  assert.equal(p.node('back').disabled,true);
  assert.match(p.node('status').textContent,/Finish the interrupted restore/);
+});
+
+test('Drive load and verification show progress and confirm each successful step',async()=>{
+ const load=Promise.withResolvers(),verify=Promise.withResolvers(),verifying=Promise.withResolvers();
+ const p=backupPage({hasVault:false,beforeLoad:()=>load.promise,
+  beforeVerify:()=>{verifying.resolve();return verify.promise;},
+ });
+ await p.window.openEncryptedBackup();
+ await p.node('connect').onclick();
+ await p.node('list').onclick();
+
+ const loading=p.node('download').onclick();
+ assert.equal(p.node('drive-progress').hidden,false);
+ assert.match(p.node('drive-status').textContent,/Loading the selected/);
+ assert.equal(p.node('verify').disabled,true);
+ load.resolve();await loading;
+ assert.equal(p.node('drive-progress').hidden,true);
+ assert.equal(p.node('drive-status').textContent,'Backup loaded for restore.');
+ assert.equal(p.node('verify').disabled,false);
+
+ const checking=p.node('verify').onclick();
+ assert.equal(p.node('verify-progress').hidden,false);
+ await verifying.promise;
+ assert.equal(p.node('verify-status').textContent,'Checking backup integrity…');
+ assert.equal(p.node('restore').disabled,true);
+ verify.resolve();await checking;
+ assert.equal(p.node('verify-progress').hidden,true);
+ assert.match(p.node('verify-status').textContent,/^Backup verified\./);
+ assert.equal(p.node('restore').disabled,false);
+ assert.deepEqual(p.downloads,[]);
 });

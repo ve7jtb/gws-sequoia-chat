@@ -50,30 +50,32 @@ let box=null,review=null,busy=false,page='',controller,timer,unlockAbort;
 const tell=s=>el('status').textContent=s;
 const tellLocal=s=>el('create-status').textContent=s;
 const tellDrive=s=>el('drive-status').textContent=s;
+const tellVerify=s=>el('verify-status').textContent=s;
 const filename='sequoia-complete.encrypted.json';
 const verificationPresence=createVaultPresenceMonitor({
  probe:serial=>window.SequoiaSmartCardPiv.verifyVaultKeyPresence(serial),
  onTimeout:serial=>{
   clear();
-  tell('Backup verification locked. Could not verify unlock key SN# '+serial+' over SCP11b for 30 seconds.');
+  tellVerify('Backup verification locked. Could not verify unlock key SN# '+serial+' over SCP11b for 30 seconds.');
  },
 });
 window.addEventListener('focus',verificationPresence.refresh);
 document.addEventListener('visibilitychange',()=>{if(!document.hidden)void verificationPresence.refresh();});
 document.addEventListener('freeze',()=>{if(verificationPresence.serial)clearBackup();});
-function clear(){verificationPresence.stop();el('restore-success').hidden=true;el('restore').textContent='Restore into empty instance';box=null;review=null;verificationVault.lock();el('restore').disabled=true;el('save').disabled=true;tellLocal('');el('review').textContent='';el('approve').checked=false;methods(null);}
+function clear(){verificationPresence.stop();el('restore-success').hidden=true;el('restore').textContent='Restore into empty instance';box=null;review=null;verificationVault.lock();el('restore').disabled=true;el('save').disabled=true;tellLocal('');tellVerify('');el('review').textContent='';el('approve').checked=false;methods(null);}
 function disconnect(){
  controller?.abort();controller=null;drive.disconnect();el('auth').hidden=true;
  page='';el('files').replaceChildren();el('more').hidden=true;
  updateSourceActions();
 }
 function touch(){if(screen.hidden)return;clearTimeout(timer);timer=setTimeout(()=>{clearBackup();tell('Backup session cleared after inactivity.');},300000);}
-async function run(fn,onError=tell){
+async function run(fn,onError=tell,progress){
  if(busy)return;
  busy=true;updateSourceActions();touch();
+ if(progress)el(progress).hidden=false;
  try{await fn();touch();}
  catch(error){onError(error.message);}
- finally{busy=false;updateSourceActions();}
+ finally{if(progress)el(progress).hidden=true;busy=false;updateSourceActions();}
 }
 function select(value){clear();box=value;const record=recoveryVault(box,location.origin);methods(record);el('save').disabled=restoreOnly;}
 function save(){const url=URL.createObjectURL(new Blob([JSON.stringify(box)],{type:'application/octet-stream'}));const a=document.createElement('a');a.href=url;a.download=filename;a.click();setTimeout(()=>URL.revokeObjectURL(url),1000);}
@@ -87,7 +89,7 @@ function methods(record,id='methods'){
  }));
  list.value=selected||'';
  list.disabled=!methods.length;
- if(id==='methods')el('verify').disabled=!methods.length;
+ if(id==='methods')el('verify').disabled=busy||!methods.length;
 }
 function updateSourceActions(){
  const pending=!!localStorage.getItem(PENDING),unlocked=!!backupVaultSession?.unlocked();
@@ -109,6 +111,7 @@ function updateSourceActions(){
  el('list').disabled=busy||!connected;
  el('more').disabled=busy||!connected;
  el('download').disabled=busy||!connected||!el('files').value;
+ el('verify').disabled=busy||!el('methods').value;
  el('drive-connection').textContent=!connected?'Google Drive is disconnected. Connect it on this page.':
   restoreOnly?'Google Drive is connected. List backups to choose one to restore.':
   !unlocked?'Google Drive is connected. Unlock the source vault to create and upload a backup.':
@@ -123,12 +126,12 @@ function showMissingKey(wrapper){
  el('insert-close').onclick=()=>dialog.close();
  dialog.showModal();el('insert-close').focus();
 }
-async function unlock(record,vault,methodId){
+async function unlock(record,vault,methodId,report=tell){
  verificationPresence.stop();
  vault.lock();
  const w=record?.wrappers.find(w=>w.id===methodId);
  if(!w)throw Error('Select an enrolled unlock method.');
- tell('Checking '+detailedUnlockMethodLabel(w)+' — keep the key connected.');
+ report('Checking '+detailedUnlockMethodLabel(w)+' — keep the key connected.');
  const abort=new AbortController(),dialog=el('pin-dialog');unlockAbort=abort;
  const guard=()=>abort.signal.throwIfAborted();
  const progress=w.type==='piv'&&w.binding.kind==='hybrid'
@@ -143,7 +146,7 @@ async function unlock(record,vault,methodId){
    throw Error('Backup recovery requires a vault operation.');
   return window.hardwareTransport.dispatch(op,data,{signal:abort.signal,...options,vaultProgress},
    {
-    say:tell,assertVault:guard,
+    say:report,assertVault:guard,
     prepareLevel3VaultUnlock:async(serial,recipientKey,progress)=>{
      const {inspectBundle,inspectIdentity}=await import('./identities/client.js');
      const identity=await prepareLevel3VaultUnlock({serial,recipientKey,piv:window.SequoiaSmartCardPiv,inspectBundle,inspectIdentity,progress});
@@ -174,7 +177,7 @@ async function unlock(record,vault,methodId){
    progress:m=>el('pin-progress').textContent=m,
   });
   verificationPresence.start(monitoredVaultSerial(authenticated.serial));
-  tell('Authenticator unlocked the vault. Keep the unlock key connected.');
+  report('Authenticator unlocked the vault. Keep the unlock key connected.');
  }catch(e){
   if(/No PC\/SC smart card readers detected/i.test(e.message)){
    showMissingKey(w);throw Error('Connect the selected key and retry. No reader was detected; no PIN was submitted.');
@@ -210,12 +213,13 @@ el('save').onclick=()=>{
  if(restoreOnly||!box)return;
  save();tellLocal('Download requested for '+filename+'. Check Chrome’s Downloads for the saved file or save prompt.');
 };
-el('file').onchange=()=>run(async()=>{clear();const f=el('file').files[0];if(!f||f.size>24*1024*1024)throw Error('Invalid backup file size');select(JSON.parse(await f.text()));tell('File loaded. Use its enrolled authenticator to verify.');});
+el('file').onchange=()=>run(async()=>{clear();const f=el('file').files[0];if(!f||f.size>24*1024*1024)throw Error('Invalid backup file size');select(JSON.parse(await f.text()));tellVerify('Backup file loaded. Select an enrolled unlock method, then choose Unlock and verify selected backup.');},tellVerify);
 el('verify').onclick=()=>run(async()=>{
  const selected=box,verified=verificationVault;
  review=null;el('review').textContent='';el('restore-success').hidden=true;el('restore').textContent='Restore into empty instance';
  el('restore').disabled=true;el('approve').checked=false;
- await unlock(recoveryVault(selected,location.origin),verified,el('methods').value);
+ await unlock(recoveryVault(selected,location.origin),verified,el('methods').value,tellVerify);
+ tellVerify('Checking backup integrity…');
  let snapshot,hash;
  try{
   snapshot=await unseal(selected,verified,location.origin);
@@ -225,8 +229,8 @@ el('verify').onclick=()=>run(async()=>{
  }catch(error){verificationPresence.stop();verified.lock();throw error;}
  review=snapshot;
  el('review').textContent=JSON.stringify({origin:review.origin,databases:review.databases.map(r=>({name:r.name,present:r.value!==null})),settings:review.settings.length,preservedLocalSettings:['SCP requirement','beta SD pin selection','hardware transport'],sha256:hash},null,2);
- el('restore').disabled=false;tell('Backup authenticated. This device’s SCP, beta-pin and hardware transport settings will be preserved. Other conflicting data is refused.');
-});
+ el('restore').disabled=false;tellVerify('Backup verified. Review the details below and approve before restoring.');
+},tellVerify,'verify-progress');
 el('restore').onclick=()=>run(async()=>{if(!review||!el('approve').checked)throw Error('Review and explicitly approve trust restoration');el('restore').disabled=true;el('restore').textContent='Restoring and verifying…';
  const verified=verificationVault,entry=review;
  try{
@@ -283,11 +287,12 @@ async function list(more=false){
 el('files').onchange=updateSourceActions;
 el('list').onclick=()=>run(()=>list(),tellDrive);el('more').onclick=()=>run(()=>list(true),tellDrive);
 el('download').onclick=()=>run(async()=>{
+ clear();tellDrive('Loading the selected encrypted backup from Google Drive…');
  select(await drive.download(el('files').value));
  if(!restoreOnly)save();
  tellDrive(restoreOnly?'Backup loaded for restore.':'Backup loaded. Chrome also requested a local download.');
- tell('Select an enrolled unlock method and verify the backup before restoring.');
-},tellDrive);
+ tellVerify('Select an enrolled unlock method, then choose Unlock and verify selected backup.');
+},tellDrive,'drive-progress');
 function clearBackup(){
  clearTimeout(timer);unlockAbort?.abort();disconnect();clear();tellDrive('');el('file').value='';
 }
