@@ -2,7 +2,7 @@
 // callback, arbitrary URL or retry path is available to the transport layer.
 import {accountEmail} from './account-settings.js';
 import {getOAuthMode,getLoopbackClientId,getLoopbackClientSecret,runLoopbackPkceOAuth} from './google-loopback-oauth.js';
-export const SCOPES=['gmail.readonly','gmail.send','chat.spaces.readonly','chat.messages.readonly','chat.messages.create','drive.file'].map(s=>'https://www.googleapis.com/auth/'+s);
+export const SCOPES=['gmail.readonly','gmail.send','chat.spaces.readonly','chat.memberships.readonly','chat.messages.readonly','chat.messages.create','drive.file'].map(s=>'https://www.googleapis.com/auth/'+s);
 export function createSession({fetcher=fetch,unlocked=()=>window.vaultIsUnlocked?.(),connect=()=>chrome.runtime.connect(EXTENSION_ID,{name:'google-services'}),mediaConnect=()=>chrome.runtime.connect(EXTENSION_ID,{name:'google-chat-media'}),clock=()=>Date.now(),onVerified=()=>{},onClear=()=>{},mediaTimeoutMs=45000}={}){
  let token=null,expires=0,epoch=0,port=null,timer=null,account='',pending=false;
  const controllers=new Set(),mediaOperations=new Set();

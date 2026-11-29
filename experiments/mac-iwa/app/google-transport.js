@@ -28,6 +28,27 @@ async function chatSendStage(label,outcome,operation){
 }
 export function createTransport(session){
  let running=false;
+ async function conversation(space,account){
+  const name=resource(space.name,'space');
+  if(space.displayName||space.spaceType!=='DIRECT_MESSAGE')return {name,title:space.displayName||name};
+  // Space IDs remain the routing keys. Membership information affects only the label.
+  const fields='nextPageToken,memberships(member(displayName,email))';
+  let response;
+  try{
+   response=await session.request(CHAT,'/v1/'+name+'/members?'+query({pageSize:100,fields}));
+  }catch(error){
+   // A hidden/deleted DM or a membership quota limit must not hide other spaces.
+   // Let authentication and session invalidation errors propagate to the caller.
+   if(/^Google API HTTP (403|404|429)\./.test(error.message))return {name,title:name};
+   throw error;
+  }
+  const members=(response.memberships||[]).map(row=>row.member||{});
+  if(response.nextPageToken||members.length!==2)return {name,title:name};
+  const self=members.findIndex(member=>member.email?.toLowerCase()===account.toLowerCase());
+  if(self===-1)return {name,title:name};
+  const peer=members[1-self];
+  return {name,title:peer.displayName?.trim()||peer.email||name};
+ }
  async function raw(message){const r=await session.request(GMAIL,'/gmail/v1/users/me/messages/'+mailId(message)+'?format=raw');if(typeof r.raw!=='string'||r.raw.length>400000)throw Error('Message exceeds preview limit');const bytes=bytes64(r.raw.replace(/-/g,'+').replace(/_/g,'/'));if(bytes.length>LIMIT)throw Error('Message exceeds preview limit');return {raw:b64(bytes)};}
  async function download(message,wanted){const matches=(message.attachment||[]).filter(a=>a.contentName===wanted);if(matches.length!==1)throw Error('Expected one '+wanted);const ref=matches[0].attachmentDataRef?.resourceName;mediaPath(ref);return session.media({op:'google-chat-download',resource:ref});}
  async function upload(space,filename,data){
@@ -83,7 +104,17 @@ export function createTransport(session){
    }return {messages,next:r.nextPageToken||''};
   }
   if(op==='chat-mail-read'||op==='chat-mail-open')return raw(d.message);
-  if(op==='chat-spaces'){const r=await session.request(CHAT,'/v1/spaces?'+query({pageSize:50,pageToken:d.page}));return {spaces:(r.spaces||[]).map(s=>({name:resource(s.name,'space'),title:s.displayName||s.name})),next:r.nextPageToken||''};}
+  if(op==='chat-spaces'){
+   const r=await session.request(CHAT,'/v1/spaces?'+query({pageSize:50,pageToken:d.page}));
+   const rows=r.spaces||[],spaces=[];
+   // Preserve Google's ordering and bound simultaneous requests on large DM lists.
+   for(let i=0;i<rows.length;i+=4){
+    assertAccount();
+    spaces.push(...await Promise.all(rows.slice(i,i+4).map(row=>conversation(row,context.account))));
+   }
+   assertAccount();
+   return {spaces,next:r.nextPageToken||''};
+  }
   if(op==='chat-messages'){const r=await session.request(CHAT,'/v1/'+resource(d.space,'space')+'/messages?'+query({pageSize:20,pageToken:d.page,orderBy:'createTime desc'}));return {messages:(r.messages||[]).map(m=>({name:resource(m.name,'message'),text:(m.text||'').slice(0,2000),time:m.createTime||'',encrypted:(m.attachment||[]).some(a=>a.contentName==='message.pgp')})),next:r.nextPageToken||''};}
   if(op==='chat-open'){
    const name=resource(d.message,'message'),m=await session.request(CHAT,'/v1/'+name);let certMessage=m;

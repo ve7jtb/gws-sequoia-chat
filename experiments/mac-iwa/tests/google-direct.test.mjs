@@ -302,3 +302,24 @@ test('workspace shares Drive access only after verifying the account and clears 
  }finally{session.clear();}
  assert.equal(granted,null);
 });
+
+test('picker resolves the DM peer before reading messages and keeps its original destination',async()=>{
+ const name='spaces/ucR8LoAAAAE',account='owner@example.org';
+ const requests=[];
+ const transport=createTransport({profile:async()=>{},request:async(origin,path)=>{
+  requests.push(path);
+  if(path.startsWith('/v1/spaces?'))return {spaces:[
+   {name,spaceType:'DIRECT_MESSAGE'},
+   {name:'spaces/team',spaceType:'SPACE',displayName:'Team'},
+   {name:'spaces/hidden',spaceType:'DIRECT_MESSAGE'}
+  ],nextPageToken:'next'};
+  if(path.startsWith('/v1/spaces/hidden/members?'))throw Error('Google API HTTP 403.');
+  assert.ok(path.startsWith('/v1/'+name+'/members?'));
+  return {memberships:[{member:{displayName:'Claudia Aravena'}},{member:{email:'OWNER@example.org',displayName:'Me'}}]};
+ }});
+ assert.deepEqual(await transport.call('chat-spaces',{page:''},null,{account}),{spaces:[
+  {name,title:'Claudia Aravena'},{name:'spaces/team',title:'Team'},{name:'spaces/hidden',title:'spaces/hidden'}
+ ],next:'next'});
+ assert.equal(requests.length,3);
+ assert.ok(SCOPES.includes('https://www.googleapis.com/auth/chat.memberships.readonly'));
+});
