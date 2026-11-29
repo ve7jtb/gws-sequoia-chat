@@ -5,9 +5,36 @@ import * as wasm from '../app/wasm/sequoia_iwa_verify.js';
 import {Vault,b64,random} from '../app/vault/core.js';
 import {operateLocalFile} from '../app/local-files/crypto.js';
 import {createLocalFileStore} from '../app/local-files/store.js';
+import {initializeLocalFiles} from '../app/local-files/ui.js';
 
 await wasm.default({module_or_path:await readFile(new URL('../app/wasm/sequoia_iwa_verify_bg.wasm',import.meta.url))});
 const operate=(op,input)=>operateLocalFile(wasm,op,input);
+
+test('Local files shows the monitored unlock key and clears it on lock',()=>{
+ const nodes=new Map();
+ const document={getElementById(id){
+  if(!nodes.has(id))nodes.set(id,{replaceChildren(){}});
+  return nodes.get(id);
+ }};
+ const window=new EventTarget();
+ window.location={origin:'https://iwa.example.invalid'};
+ let serial=null;
+ window.vaultIsUnlocked=()=>serial!==null;
+ window.monitoredVaultUnlockSerial=()=>serial;
+ initializeLocalFiles({window,document});
+ const label=document.getElementById('local-files-unlock-key');
+ assert.equal(label.hidden,true);
+ for(const key of ['41088008','41088353']){
+  serial=key;
+  window.dispatchEvent(new Event('iwa-vault-unlocked'));
+  assert.equal(label.hidden,false);
+  assert.match(label.textContent,new RegExp('SN# '+key));
+  serial=null;
+  window.dispatchEvent(new Event('iwa-vault-locked'));
+  assert.equal(label.hidden,true);
+  assert.equal(label.textContent,'');
+ }
+});
 
 test('hybrid file envelopes authenticate both KEM components, metadata and contents',async()=>{
  const vaultId=crypto.randomUUID(),keyId=crypto.randomUUID(),id=crypto.randomUUID();

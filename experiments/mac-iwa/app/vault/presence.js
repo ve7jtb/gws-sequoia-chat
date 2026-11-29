@@ -9,7 +9,7 @@ export function monitoredVaultSerial(serial,scope=globalThis){
 // The deadline is independent of the probe. A stalled PC/SC operation, a
 // different serial, or a failed secure session cannot extend it.
 export function createVaultPresenceMonitor({probe,onTimeout,now=Date.now,setTimer=setTimeout,clearTimer=clearTimeout}){
- let session=null,alarm,poll,pending=false;
+ let session=null,alarm,poll;
  function stop(){
   session=null;
   clearTimer(alarm);
@@ -35,9 +35,10 @@ export function createVaultPresenceMonitor({probe,onTimeout,now=Date.now,setTime
  }
  async function refresh(){
   if(!check())return;
-  if(pending){schedulePoll();return;}
   const expected=session;
-  pending=true;
+  if(expected.pending){schedulePoll();return;}
+  // A probe from a previous unlock must never block polling the new key.
+  expected.pending=true;
   try{
    const present=await probe(expected.serial);
    if(session!==expected||!check())return;
@@ -48,7 +49,7 @@ export function createVaultPresenceMonitor({probe,onTimeout,now=Date.now,setTime
   }catch{
    // A transient reader error leaves the last authenticated deadline intact.
   }finally{
-   pending=false;
+   expected.pending=false;
    if(session===expected)schedulePoll();
   }
  }
@@ -61,6 +62,6 @@ export function createVaultPresenceMonitor({probe,onTimeout,now=Date.now,setTime
   },
   get serial(){return session?.serial??null;},
   stop,check,refresh,
-  snapshot:()=>check()?{...session}:null,
+  snapshot:()=>check()?{serial:session.serial,lastSeen:session.lastSeen}:null,
  };
 }

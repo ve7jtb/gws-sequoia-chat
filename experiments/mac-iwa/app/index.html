@@ -64,15 +64,19 @@
 <section id="local-files" class="tab" hidden>
  <h2>Encrypted local files</h2>
  <p>Files are encrypted with a dedicated ML-KEM-1024 + X448 key in your vault. Use the separate Drive backup below to copy your encrypted files off this device.</p>
+ <p>Open a Markdown file for inline formatting and a read-only Preview.</p>
+ <p id="local-files-unlock-key" hidden></p>
  <label for="local-files-upload">Choose a file (up to 16 MiB)</label><input id="local-files-upload" type="file">
  <button id="local-files-add" type="button">Encrypt and save file</button>
  <p id="local-files-status" role="status"></p>
  <ul id="local-files-list"></ul>
  <h3>Google Drive backup and restore</h3>
- <p>Backups use a hybrid OpenPGP signature and your enrolled FIDO PRF and hybrid PIV recovery methods. Each enrolled FIDO PRF credential needs an assertion when creating a backup.</p>
+ <p>Backups use a hybrid OpenPGP signature. By default, they include every enrolled FIDO PRF and hybrid PIV recovery method.</p>
  <div class="actions"><button id="local-backup-connect" type="button">Connect Google Drive</button><button id="local-backup-list" type="button">List backups</button><button id="local-backup-more" type="button" disabled>More backups</button></div>
  <a id="local-backup-auth" target="_blank" rel="noopener noreferrer" hidden>Continue to Google sign-in</a>
- <label for="local-backup-signer">Your OpenPGP v6 signing identity</label><select id="local-backup-signer"></select>
+ <label for="local-backup-signer">OpenPGP v6 identity for signing the backup index</label><select id="local-backup-signer"></select>
+ <label><input id="local-backup-piv-only" type="checkbox"> Hybrid PIV only for this backup</label>
+ <p>Includes all enrolled hybrid PIV keys and skips FIDO PIN prompts for this backup. FIDO PRF stays enrolled for vault unlock.</p>
  <div class="actions"><button id="local-backup-create" type="button">Back up Local files to Drive</button><button id="local-backup-export-signer" type="button">Export signing certificate</button></div>
  <label for="local-backup-index">Backup by date</label><select id="local-backup-index"></select>
  <details><summary>Restore from another vault</summary>

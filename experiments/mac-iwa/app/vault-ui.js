@@ -44,7 +44,7 @@ function render(){
  el('vault-method-list').replaceChildren();if(engine.unlocked)for(const w of record.wrappers){const row=document.createElement('div');row.textContent=unlockMethodLabel(w);for(const [label,fn] of [['Rename',async()=>{const name=prompt('Name for this unlock method',w.name);if(name!==null){await engine.rename(w.id,name);await commit();}}],['Remove',async()=>{if(confirm('Remove this vault unlock method? This does not delete any credential or token key.')){await engine.remove(w.id);await commit();}}]]){const b=document.createElement('button');b.textContent=label;b.onclick=()=>run(fn);row.append(b);}el('vault-method-list').append(row);}
  el('vault-items').replaceChildren();if(engine.unlocked)for(const item of engine.data.items){const row=document.createElement('p');row.textContent=item.name+' · '+item.kind+' (encrypted at rest)';el('vault-items').append(row);}
  el('vault-state').textContent=record?(engine.unlocked?(presence.serial?
-  'Unlocked — locks if the unlock key is unavailable for 30 seconds, or after five minutes of inactivity.':
+  'Unlocked — monitoring YubiKey SN# '+presence.serial+'. Locks if this key is unavailable for 30 seconds, or after five minutes of inactivity.':
   'Unlocked — locks after five minutes of inactivity. Removal lock requires an SCP11b-verified YubiKey.'):'Locked — choose an enrolled method.'):'No IWA vault yet. Use PIV by default, or FIDO PRF for software-only credentials.';
  window.dispatchEvent(new Event('iwa-vault-state'));
  el('vault-add-piv').textContent=record?'Add PIV unlock method':'Create vault with PIV (default)';el('vault-add-prf').textContent=record?'Add FIDO PRF unlock method':'Create software-only vault with FIDO PRF';
@@ -336,6 +336,8 @@ async function unlockWithMethod(method,check){
   check();
   await engine.unlock(record,w.id,secret);
   check();
+  // Use the method that completed authentication, including an accepted
+  // alternate. The startup chooser and persisted default are independent.
   trackUnlockKey(unlockSerial);
   tell('Vault unlocked.');
   if(w.type==='prf')window.directFido?.complete('Vault unlocked successfully with FIDO PRF. Keep the unlock key connected.');
@@ -401,6 +403,7 @@ registerBackupVaultSession(createBackupVaultAccess({
 
 // Read-only gate for the experimental in-memory Google session.
 window.vaultIsUnlocked=vaultStillUnlocked;
+window.monitoredVaultUnlockSerial=()=>vaultStillUnlocked()?presence.serial:null;
 // A monitored vault keeps its unlock key attached. Select a different card
 // before inspecting empty slots; reader order cannot choose the target.
 window.chooseVaultProvisioningTarget=async()=>{

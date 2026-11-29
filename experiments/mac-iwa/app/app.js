@@ -158,7 +158,7 @@ async function refreshCertificates(){const r=await call('chat-cert-list');contac
 function identityLabel(c){return c.email+' · v'+(c.version||6)+' '+(c.signingAlgorithm||'signing algorithm checked from certificate')+' · encrypt: '+(c.encryptionAlgorithm||'algorithm checked from certificate')+' · '+custodyLabel(c)+' · '+c.fingerprint.slice(-12);}
 async function refreshSendIdentities(){
  const generation=++identityListGeneration;
- if(!identitySelection||!ownEmail){sendIdentities=[];for(const id of ['send-identity','test-identity'])options(id,[],c=>c.id,identityLabel);$('send-identity-help').textContent='Configure your Google account in Account, then restore its supported public identity in Identities.';return;}
+ if(!identitySelection||!ownEmail){sendIdentities=[];for(const id of ['send-identity','test-identity'])options(id,[],c=>c.id,identityLabel);$('send-identity-help').textContent='Configure your Google account in Account, then restore its supported public identity in Identities.';window.dispatchEvent(new Event('iwa-signing-identities-updated'));return;}
  const account=ownEmail,snapshot=accountSnapshot;
  const listed=await identitySelection.list(account);
  if(generation!==identityListGeneration||account!==ownEmail||snapshot!==accountSnapshot)return;
@@ -171,6 +171,7 @@ async function refreshSendIdentities(){
  const hasHybridV6=sendIdentities.some(c=>(c.version||6)===6&&c.pqSigning===true);
  if(!sendIdentities.some(c=>c.id===before)&&sendIdentities.some(c=>c.id===remembered&&(c.version||6)===6&&(!hasHybridV6||c.pqSigning!==false)))$('send-identity').value=remembered;
  updateIdentityHelp();
+ window.dispatchEvent(new Event('iwa-signing-identities-updated'));
 }
 function updateIdentityHelp(){
  const selected=sendIdentities.find(c=>c.id===$('send-identity').value);

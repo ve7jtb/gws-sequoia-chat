@@ -14,7 +14,7 @@ async function verifySignature(certificate,{payload,signature,expected}){
 export function initializeFileBackup({window,document,transport,connect,identities,selectSigner,refreshFiles}){
  const $=id=>document.getElementById('local-backup-'+id);
  let operation=null,verified=null,opened=null,pageToken='';
- const controls=['connect','create','export-signer','list','more','review','unlock','restore','signer','index','methods','files','source-cert','source-fingerprint'];
+ const controls=['connect','create','export-signer','list','more','review','unlock','restore','signer','piv-only','index','methods','files','source-cert','source-fingerprint'];
  const say=message=>{$('status').textContent=message;};
  function forget(){
   opened?.close();opened=null;verified=null;
@@ -25,6 +25,8 @@ export function initializeFileBackup({window,document,transport,connect,identiti
  function clear(){
   operation?.abort();forget();pageToken='';
   $('index').replaceChildren();$('source-cert').value='';$('source-fingerprint').value='';
+  $('signer').replaceChildren();
+  $('piv-only').checked=false;
   $('auth').hidden=true;say('');
  }
  async function run(job){
@@ -47,6 +49,7 @@ export function initializeFileBackup({window,document,transport,connect,identiti
   const o=document.createElement('option');o.value=value;o.textContent=label;select.append(o);
  }
  function refreshIdentities(){
+  if(!window.vaultIsUnlocked?.())return;
   const previous=$('signer').value;
   $('signer').replaceChildren();
   option($('signer'),'','Choose your OpenPGP v6 identity');
@@ -69,12 +72,13 @@ export function initializeFileBackup({window,document,transport,connect,identiti
  $('more').onclick=()=>run(signal=>list(true,signal));
  $('create').onclick=()=>{
   const selected=$('signer').value;
+  const hybridPivOnly=$('piv-only').checked;
   if(!selected){say('Select a signing identity first.');return;}
   run(async signal=>{
    const signer=await selectSigner(selected);
    signal.throwIfAborted();
    const total=await createFileBackup({
-    store:window.localFiles,drive:await transport(),recovery:window.localFileBackupRecovery,signal,progress:say,
+    store:window.localFiles,drive:await transport(),recovery:window.localFileBackupRecovery,hybridPivOnly,signal,progress:say,
     review:(methods,count)=>window.confirm('Back up '+count+' encrypted file(s) with these recovery methods?\n'+
      methods.map(method=>(method.type==='prf'?'FIDO PRF (PIN and touch)':'Hybrid PIV')+
       (method.binding.serial?' · SN# '+method.binding.serial:'')+
@@ -82,6 +86,7 @@ export function initializeFileBackup({window,document,transport,connect,identiti
     signer:{fingerprint:signer.fingerprint,sign:signer.sign,verify:request=>verifySignature(signer.certificate,request)},
    });
    signal.throwIfAborted();
+   $('piv-only').checked=false;
    await list(false,signal);
    if(!signal.aborted)say('Backup complete. Signed index and '+total+' encrypted file(s) uploaded.');
   });
@@ -156,8 +161,8 @@ export function initializeFileBackup({window,document,transport,connect,identiti
  $('close').onclick=()=>{operation?.abort();forget();say('Backup closed.');};
  window.addEventListener('iwa-vault-locked',clear);
  window.addEventListener('pagehide',clear);
- for(const event of ['iwa-vault-unlocked','iwa-software-identities-changed','iwa-own-identities-changed'])
-  window.addEventListener(event,refreshIdentities);
+ // The account-scoped inventory is refreshed asynchronously after unlock.
+ window.addEventListener('iwa-signing-identities-updated',refreshIdentities);
  document.getElementById('local-files-tab').addEventListener('click',refreshIdentities);
  refreshIdentities();
 }

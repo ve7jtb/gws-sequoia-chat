@@ -63,6 +63,25 @@ test('an unresolved or late probe cannot prevent removal lock or affect a later 
  assert.equal(f.probes.length,1);
 });
 
+test('an alternate unlock key is monitored even while the former key probe is stalled',async()=>{
+ const first='41088008',alternate='41088353';
+ let attached=true,completeFirst;
+ const f=fixture((serial,now)=>serial===first
+  ?new Promise(resolve=>{completeFirst=resolve;})
+  :attached?now:false);
+ f.monitor.start(first);
+ await f.advance(30_000);
+ f.monitor.start(alternate);
+ await f.advance(60_000);
+ assert.deepEqual(f.monitor.snapshot(),{serial:alternate,lastSeen:60_000});
+ assert(f.probes.slice(1).every(serial=>serial===alternate));
+ completeFirst(60_000);
+ await Promise.resolve();
+ attached=false;
+ await f.advance(90_000);
+ assert.deepEqual(f.locks,[{serial:first,time:30_000},{serial:alternate,time:90_000}]);
+});
+
 test('a stalled browser and restore handoff retain the original deadline',()=>{
  const f=fixture(()=>false);
  f.setTime(24_000);

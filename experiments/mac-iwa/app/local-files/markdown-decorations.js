@@ -1,3 +1,4 @@
+import {Facet} from '@codemirror/state';
 import {syntaxTree} from '@codemirror/language';
 import {Decoration,ViewPlugin,WidgetType} from '@codemirror/view';
 
@@ -9,6 +10,7 @@ const styledNodes={
 };
 const delimiters=new Set(['EmphasisMark','CodeMark','StrikethroughMark','HeaderMark','QuoteMark']);
 const hidden=Decoration.replace({});
+export const markdownPreview=Facet.define({combine:values=>values.includes(true)});
 
 class Bullet extends WidgetType {
  toDOM(view){
@@ -20,10 +22,10 @@ class Bullet extends WidgetType {
 }
 const bullet=Decoration.replace({widget:new Bullet()});
 
-function decorations(view){
- const {state,viewport}=view,ranges=[];
+export function markdownRanges(state,viewport){
+ const ranges=[];
  // Reveal source on any line touched by a selection, including the caret.
- const selected=state.selection.ranges.map(range=>[
+ const selected=state.facet(markdownPreview)?[]:state.selection.ranges.map(range=>[
   state.doc.lineAt(range.from).from,state.doc.lineAt(range.to).to,
  ]);
  const editing=(from,to)=>selected.some(([start,end])=>from<=end&&to>=start);
@@ -55,9 +57,10 @@ function decorations(view){
 }
 
 export const markdownDecorations=ViewPlugin.fromClass(class{
- constructor(view){this.ranges=decorations(view);}
+ constructor(view){this.ranges=markdownRanges(view.state,view.viewport);}
  update(update){
-  if(update.docChanged||update.selectionSet||update.viewportChanged||syntaxTree(update.startState)!==syntaxTree(update.state))
-   this.ranges=decorations(update.view);
+  if(update.docChanged||update.selectionSet||update.viewportChanged||syntaxTree(update.startState)!==syntaxTree(update.state)||
+     update.startState.facet(markdownPreview)!==update.state.facet(markdownPreview))
+   this.ranges=markdownRanges(update.state,update.view.viewport);
  }
 },{decorations:plugin=>plugin.ranges});

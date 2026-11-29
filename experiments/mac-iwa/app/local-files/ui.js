@@ -18,9 +18,16 @@ export function initializeLocalFiles({window,document}){
   picker.value='';
   list.replaceChildren();
   status.textContent='';
+  refreshUnlockKey();
   for(const url of downloads.keys())revoke(url);
   panel.hidden=true;
   document.getElementById('local-files').hidden=true;
+ }
+ function refreshUnlockKey(){
+  const serial=window.monitoredVaultUnlockSerial?.();
+  const label=$('unlock-key');
+  label.hidden=!serial;
+  label.textContent=serial?'Vault auto-lock monitors the key used to unlock: SN# '+serial+'.':'';
  }
  function showDownload({name,plain}){
   try{
@@ -101,7 +108,8 @@ export function initializeLocalFiles({window,document}){
  panel.onclick=()=>run(refresh);
  window.addEventListener('iwa-vault-locked',clear);
  window.addEventListener('pagehide',clear);
- window.addEventListener('iwa-vault-unlocked',()=>{panel.hidden=false;});
+ window.addEventListener('iwa-vault-unlocked',()=>{panel.hidden=false;refreshUnlockKey();});
  panel.hidden=!window.vaultIsUnlocked?.();
+ refreshUnlockKey();
  return {refresh:()=>run(refresh)};
 }

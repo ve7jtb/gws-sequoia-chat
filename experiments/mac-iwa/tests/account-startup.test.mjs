@@ -31,7 +31,8 @@ function application(savedEmail){
   // Keep the real custody router: startup must not probe either key provider.
   './identities/providers.js':{createProviderSelection},
   './ssh/ui.js':{initializeSsh:()=>({refresh:async()=>{}})},
-  './local-files/ui.js':{initializeLocalFiles(){}},
+  './local-files/ui.js':{initializeLocalFiles:()=>({refresh(){}})},
+  './local-files/backup-ui.js':{initializeFileBackup(){}},
   './software-ui.js':{initializeSoftwareUi:()=>({refresh:async()=>{}})},
   './identities/client.js':{},
   // initializeIdentities has a separate behavioral no-native-startup test.
@@ -80,7 +81,7 @@ test('manual configuration requires review and confirmation and preserves local 
  a.node('account-review-confirmed').checked=true;await a.click('account-save');
  assert.equal(a.settings.read().email,'sender@example.invalid');assert.equal(a.native.length,0);assert.equal(a.clears(),1);
  assert.equal(a.certificateReads(),1);assert.ok(a.reviewClears()>0);
- assert.deepEqual(a.dispatched,['iwa-account-changed']);
+ assert.deepEqual(a.dispatched.filter(event=>event==='iwa-account-changed'),['iwa-account-changed']);
 });
 test('changed storage blocks calls before the storage event and then clears account-bound UI work',async()=>{
  const a=application('sender@example.invalid');await a.start();const before=a.settings.read();
@@ -89,7 +90,7 @@ test('changed storage blocks calls before the storage event and then clears acco
  a.events.get('storage')({key:accountModule.ACCOUNT_SETTINGS_KEY});await new Promise(resolve=>setImmediate(resolve));
  assert.equal(a.clears(),1);assert.ok(a.reviewClears()>0);assert.equal(a.node('reader').hidden,true);
  assert.match(a.node('account').textContent,/other@example.invalid/);assert.equal(a.native.length,0);
- assert.deepEqual(a.dispatched,['iwa-account-changed']);
+ assert.deepEqual(a.dispatched.filter(event=>event==='iwa-account-changed'),['iwa-account-changed']);
 });
 
 // Exercise the real Hardware test button, selection and lock/export controls;

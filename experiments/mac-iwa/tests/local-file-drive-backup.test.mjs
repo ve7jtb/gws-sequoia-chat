@@ -76,8 +76,8 @@ test('signed index is selective, rejects tampering and restores into a different
   async wrap(header,method,key){
    if(method.type==='piv'){
     const result=call(wasm.wrap_vault_key,{certificate,secret:b64(key),vaultId:header.backupId,wrapperId:method.id});
-    assert.equal(result.recipientKey,hybrid.recipientKey);
-    return {...method,binding:{...hybrid,cipher:result.cipher}};
+    assert.equal(result.recipientKey,method.binding.recipientKey);
+    return {...method,binding:{...method.binding,cipher:result.cipher}};
    }
    return {...method,box:await sealRecoveryKey(header,method,secret,key)};
   },
@@ -163,6 +163,36 @@ test('signed index is selective, rejects tampering and restores into a different
  assert.equal((await source.store.list()).length,2);
  opened.close();
  await assert.rejects(opened.restore(opened.files[0].id,{drive}),/Unlock/);
+
+ // A one-off PIV-only backup keeps all hybrid recipients and leaves enrollment intact.
+ const secondHybrid={id:crypto.randomUUID(),type:'piv',binding:{...hybrid,serial:'322'}};
+ const pivPlan={...plan,methods:[...plan.methods,secondHybrid]};
+ const pivOnlyRecovery={
+  ...recovery,async plan(){return pivPlan;},
+  async wrap(header,method,key){
+   assert.equal(method.type,'piv','PIV only must never ask for a PRF assertion');
+   return recovery.wrap(header,method,key);
+  },
+ };
+ const pivIds=[hybridId,secondHybrid.id];
+ assert.equal(await createFileBackup({
+  store:source.store,drive,recovery:pivOnlyRecovery,signer,hybridPivOnly:true,
+  review(methods){assert.deepEqual(methods.map(method=>method.id),pivIds);return true;},
+ }),2);
+ assert.deepEqual(manifest.header.methods.map(method=>method.id),pivIds);
+ assert.deepEqual(pivPlan.methods.map(method=>method.id),[methodId,...pivIds]);
+ const pivIndex=await verifyFileBackup(manifest,'drive_folder',signer);
+ await assert.rejects(unlockFileBackup(pivIndex,methodId,{store:destination.store,recovery}),/recovery method/);
+ for(const id of pivIds){
+  const review=await unlockFileBackup(pivIndex,id,{store:destination.store,recovery});
+  assert.equal(review.files.length,2);
+  review.close();
+ }
+ await assert.rejects(createFileBackup({
+  store:source.store,signer,hybridPivOnly:true,
+  recovery:{async plan(){return {...plan,methods:plan.methods.filter(method=>method.type==='prf')};}},
+  drive:{createFileBackupFolder(){assert.fail('No backup folder should be created');}},
+ }),/Enroll a hybrid PIV recovery method/);
  secret.fill(0);
 });
 

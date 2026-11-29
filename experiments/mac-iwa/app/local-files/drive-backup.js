@@ -141,7 +141,7 @@ function checkEntries(entries){
  return entries;
 }
 
-export async function createFileBackup({store,drive,recovery,signer,signal,review,progress=()=>{}}){
+export async function createFileBackup({store,drive,recovery,signer,hybridPivOnly=false,signal,review,progress=()=>{}}){
  const guard=()=>signal?.throwIfAborted();
  const files=await store.list(signal);
  guard();
@@ -149,20 +149,22 @@ export async function createFileBackup({store,drive,recovery,signer,signal,revie
  if(files.some(file=>file.unreadable))throw Error('Some Local files failed authentication. Resolve them before backing up.');
  if(!fingerprint.test(signer.fingerprint))throw Error('Select your OpenPGP v6 signing identity.');
  const plan=await recovery.plan(signal);
- if(!plan.methods.length)throw Error('Enroll a FIDO PRF or hybrid PIV recovery method first.');
- if(review&&!review(plan.methods,files.length))throw Error('Backup cancelled.');
+ // Choose wrappers for this backup without changing the vault's enrollment.
+ const methods=hybridPivOnly?plan.methods.filter(method=>method.type==='piv'):plan.methods;
+ if(!methods.length)throw Error(hybridPivOnly?'Enroll a hybrid PIV recovery method first.':'Enroll a FIDO PRF or hybrid PIV recovery method first.');
+ if(review&&!review(methods,files.length))throw Error('Backup cancelled.');
  guard();
  const backupId=crypto.randomUUID(),batchKey=random(32);
  let folderId;
  try{
-  // Wrap first, before writing any file data. Creation requires the exact
-  // enrolled PRF credentials, while hybrid PIV uses verified public material.
+  // Wrap first, before writing any file data. Included PRF methods require
+  // the exact enrolled credentials, while hybrid PIV uses verified public material.
   const header={format,version:1,backupId,vaultId:plan.vaultId,created:new Date().toISOString(),signer:signer.fingerprint,
    folderId:null,methods:[],localKey:null};
   // Per-method AAD uses the unique backup UUID, not the eventual Drive folder.
   // The signed index subsequently binds the entire envelope to that folder.
   const context={...header,folderId:null};
-  for(const method of plan.methods){
+  for(const method of methods){
    progress('Preparing '+(method.type==='prf'?'FIDO PRF':'hybrid PIV')+' recovery'+(method.binding.serial?' · SN# '+method.binding.serial:'')+'…');
    header.methods.push(await recovery.wrap(context,method,batchKey,signal));
    guard();

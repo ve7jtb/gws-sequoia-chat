@@ -2,12 +2,17 @@ import {basicSetup} from 'codemirror';
 import {Compartment,EditorState} from '@codemirror/state';
 import {EditorView,keymap} from '@codemirror/view';
 import {markdown,markdownLanguage} from '@codemirror/lang-markdown';
-import {markdownDecorations} from './markdown-decorations.js';
+import {markdownDecorations,markdownPreview} from './markdown-decorations.js';
 
 const $=id=>document.getElementById(id);
 const origin=window.location.origin,opener=window.opener;
 const style=new Compartment();
-let port,view,saved,pending,bom='',styled=true,closed=false;
+let port,view,saved,pending,bom='',styled=true,preview=false,closed=false;
+
+function editorStyle(){
+ if(preview)return [markdownPreview.of(true),EditorState.readOnly.of(true),EditorView.editable.of(false),markdownDecorations];
+ return styled?markdownDecorations:[];
+}
 
 function dirty(){return !!view&&!view.state.doc.eq(saved);}
 function toolbar(){$('save').disabled=!dirty()||!!pending;}
@@ -30,6 +35,7 @@ function clear(message){
  document.title='Local file editor · Sequoia Chat Lab';
  $('status').textContent=message;
  $('style').hidden=true;
+ $('preview').hidden=true;
  $('save').disabled=true;
  port?.close();
 }
@@ -62,14 +68,15 @@ function load({name,text,markdown:formatted}){
     toolbar();
    }
   }),
-  ...(formatted?[markdown({base:markdownLanguage}),style.of(markdownDecorations)]:[]),
+  ...(formatted?[markdown({base:markdownLanguage}),style.of(editorStyle())]:[]),
  ]});
  saved=state.doc;
  view=new EditorView({state,parent:$('editor')});
  $('file-name').textContent=name;
  document.title=name+' · Sequoia Chat Lab';
- $('status').textContent=formatted?'Markdown markers appear on the line you edit.':'';
+ $('status').textContent=formatted?'Choose Preview to see formatting on every line.':'';
  $('style').hidden=!formatted;
+ $('preview').hidden=!formatted;
  view.focus();
 }
 
@@ -104,9 +111,18 @@ $('save').onclick=save;
 $('style').onclick=()=>{
  if(!view)return;
  styled=!styled;
- view.dispatch({effects:style.reconfigure(styled?markdownDecorations:[])});
+ view.dispatch({effects:style.reconfigure(editorStyle())});
  $('style').setAttribute('aria-pressed',String(styled));
  view.focus();
+};
+$('preview').onclick=()=>{
+ if(!view)return;
+ preview=!preview;
+ // Reconfigure the existing editor to retain the draft, undo history and save state.
+ view.dispatch({effects:style.reconfigure(editorStyle())});
+ $('preview').textContent=preview?'Back to editing':'Preview';
+ $('style').hidden=preview;
+ if(!preview)view.focus();
 };
 $('close').onclick=()=>window.close();
 window.addEventListener('beforeunload',warn);
