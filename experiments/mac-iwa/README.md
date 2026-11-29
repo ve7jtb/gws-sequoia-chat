@@ -2998,6 +2998,23 @@ Drive backup list is separate from OpenPGP files and accepts only encrypted
 backup envelopes. In-memory drafts/tokens are excluded. Automated tests cover
 restoration, wrong authenticator, tampering, conflicts and interrupted recovery.
 
+#### macOS Google Drive backup verification with mixed YubiKeys (0.20.87 Testing)
+
+On November 29, 2026, Chromium IWA Lab loaded an encrypted Google Drive
+backup in a fresh macOS profile with a **YubiKey Bio** and **YubiKey
+SN# 41088108** attached. With SCP11b required and the beta pin enabled,
+a read-only check confirmed both trust paths over the same configuration.
+The Bio authenticated under **Yubico Attestation Root 1**, and SN# 41088108
+authenticated under the **temporary beta SD attestation pin**. Both serials
+were read over their authenticated SCP11b sessions.
+
+The IWA displayed **Backup verified** after using the enrolled
+**ML-KEM-768 + X25519 hybrid PIV** credential on SN# 41088108 over
+Web Smart Card. The restore approval checkbox stayed unchecked, and the
+test ended before any restore was performed.
+
+[Signed 0.20.87 Testing release](https://github.com/ve7jtb/gws-sequoia-chat/releases/tag/iwa-v0.20.87)
+
 #### macOS one-step Google Drive backup (0.20.82 Testing)
 
 After updating to 0.20.82 on the Mac, Chromium IWA Lab needed a full restart
