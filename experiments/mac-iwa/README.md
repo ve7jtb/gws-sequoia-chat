@@ -1,5 +1,30 @@
 # Sequoia Chat Lab — experimental IWA
 
+## Native Touch ID passkey validation
+
+On 2026-11-30, the signed macOS Chromium IWA Lab test build `75aa4e1325f81`
+ran these checks in disposable profiles with signed IWAs. Each registration
+offered exactly one COSE algorithm and required a platform authenticator and
+user verification. The IWA verified the assertion over the authenticator data
+and client-data hash. It also checked the challenge, signed IWA origin,
+namespaced RP ID hash, credential ID, and user-presence and verification flags.
+
+| Signed diagnostic | Registration | Assertion | PRF |
+| --- | --- | --- | --- |
+| 0.20.95 | ML-DSA-65 (COSE −49) | Signature verified in WASM | Same 32-byte output on creation and assertion |
+| 0.20.96 | ML-DSA-87 (COSE −50) | Signature verified in WASM | Same 32-byte output on creation and assertion |
+| 0.20.97, FIDOnt packed | Separate ML-DSA-87 credential. Attestation signature verified against the pinned lab certificate. | Signature verified in WASM | Same 32-byte output on creation and assertion |
+| 0.20.97, FIDOnt MTC | Separate ML-DSA-87 credential. Attestation signature verified against the batch key selected by the CA ID and serial in the trusted lab metadata. | Signature verified in WASM | Same 32-byte output on creation and assertion |
+
+Both FIDOnt registrations ran directly from the signed IWA on AI-Host and checked
+the FIDOnt lab AAGUID. The MTC result establishes signature binding to the pinned
+lab metadata. Independent Merkle issuance proof validation was outside this
+test. Versions 0.20.95–0.20.97 were private diagnostic builds. The browser's lab
+attestation flag was enabled only for the two FIDOnt runs. The signing material
+stayed on AI-Host, and PRF outputs were kept out of logs and artifacts. These
+tests do not enroll Touch ID for vault access. FIDO PRF and PIV remain the vault
+unlock methods.
+
 ## SSH terminal preview (0.20.55, Testing channel)
 
 The **SSH** tab appears after vault unlock. Its terminal runs SSH in a Go WASM
