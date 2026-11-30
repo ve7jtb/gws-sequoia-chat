@@ -1,5 +1,13 @@
 # gws + Sequoia Mail & Chat
 
+**Native Touch ID passed signed-IWA WebAuthn tests on macOS.** ML-DSA-65 and
+ML-DSA-87 platform credentials registered successfully, their assertion signatures
+verified in WebAssembly, and each assertion reproduced its registration’s 32-byte
+PRF output. FIDOnt packed batch and MTC also passed registration, assertion,
+and PRF tests in a signed IWA using separate ML-DSA-87 credentials. Vault
+unlocking continues to use FIDO PRF and PIV.
+[Signed IWA Touch ID and FIDOnt test results](experiments/mac-iwa/README.md#native-touch-id-passkey-validation)
+
 **IWA 0.20.78 passed the alternate PIV auto-lock test on macOS Chromium.**
 Local files showed **SN# 41088008**, the key that unlocked the vault.
 Removing **SN# 41088108** left the vault open. Removing SN# 41088008
