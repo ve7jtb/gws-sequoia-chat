@@ -36,7 +36,7 @@ function operationBusy(active) {
  $('software-test-export').disabled=active||!softwareUi?.hasReport?.();
  // Lock is always available to invalidate software work; terminating a worker
  // or abandoning a card request never silently retries the private operation.
- $('vault-lock').disabled=!window.vaultIsUnlocked?.();
+ $('workspace-lock').disabled=$('vault-lock').disabled=!window.vaultIsUnlocked?.();
  if(!active){$('newer').disabled=page===0;$('older').disabled=!next;}
 }
 function hardwareRequest(op,data={},options={}) {
@@ -430,7 +430,7 @@ async function bootstrap(){
  const {initializeLocalFiles}=await import('./local-files/ui.js');
  const localFilesUi=initializeLocalFiles({window,document,exportPgp:reviewLocalPgp,importPgp:reviewLocalPgpImport});
  const {initializeFilePanes}=await import('./local-files/panes.js');
- filePanes=initializeFilePanes({drive:driveTransport,own:()=>sendIdentities,contacts:()=>contacts,identityLabel,contactLabel,
+ filePanes=initializeFilePanes({drive:driveTransport,connectDrive:connectDriveForCopy,own:()=>sendIdentities,contacts:()=>contacts,identityLabel,contactLabel,
   encrypt:encryptPaneFile,verify:reviewLocalPgpImport,editFile:localFilesUi.editFile,changed:localFilesUi.refresh});
  const {initializeFileBackup}=await import('./local-files/backup-ui.js');
  initializeFileBackup({window,document,transport:driveTransport,
@@ -504,12 +504,22 @@ function showOrdinary(r,message){
  renderFiles(r.attachments);if(message)renderCertificateActions(message,r.certificateActions);else $('read-certificates').replaceChildren();$('reader').hidden=false;
  say('Gmail message opened — not encrypted; signature: '+r.signatureStatus+'; certificate trust: '+r.certificateTrust+'.');
 }
-event('login',async()=>{
- if(!ownEmail){openAccountSetup();say(accountSetupMessage);return;}
+async function signInGoogle(){
  const snapshot=accountSnapshot;assertAccount(snapshot);
  await window.googleTransport.login(snapshot.email);assertAccount(snapshot);
  say('Signed in to Google as '+snapshot.email+'. Mail, Chat and Drive are ready.');
-});
+}
+event('login',signInGoogle);
+async function connectDriveForCopy(signal,onSignIn){
+ signal.throwIfAborted();driveVaultGate();
+ const snapshot=accountSnapshot;assertAccount(snapshot);
+ const drive=window.googleTransport.drive;
+ if(!drive.isConnected()){
+  onSignIn();
+  await signInGoogle();
+ }
+ signal.throwIfAborted();assertAccount(snapshot);drive.assertConnected();
+}
 $('space').addEventListener('change',serviceLabels);
 event('connect',()=>loadSpaces());event('more-spaces',()=>loadSpaces(spaceNext));
 event('status',async()=>{const r=await call('status');say(r.connected?'Expected YubiKey '+r.serial+' is connected.':'Connect key '+r.serial+'.');});

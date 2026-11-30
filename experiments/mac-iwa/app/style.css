@@ -20,6 +20,7 @@
 .ssh-host-picker{display:flex;align-items:center;gap:8px}.ssh-host-picker select{flex:1;min-width:0}.ssh-host-picker button{flex:none;margin:0}
 
 .workspace-header{margin:0 0 1.25rem}
+.workspace-session-actions{display:flex;gap:.55rem;flex-wrap:wrap}
 .workspace-header p{margin:.4rem 0}
 #workspace nav[aria-label="Workspace"]{display:grid;grid-template-columns:repeat(auto-fit,minmax(6rem,1fr));gap:.5rem}
 #workspace nav[aria-label="Workspace"] button{margin:0}
@@ -35,3 +36,9 @@
 .file-pane [aria-pressed=true] {outline:2px solid currentColor;outline-offset:-2px}
 .file-pane.drag-target {outline:3px solid #168891}
 @media(max-width:650px){#file-panes{grid-template-columns:1fr}}
+
+/* Keep the result in view while either directory list is scrolled. */
+#file-transfer-status {position:sticky;top:0;z-index:1;overflow-wrap:anywhere}
+#file-transfer-status:not(:empty) {padding:.65rem .8rem;border-radius:.45rem;background:#eef4f5;color:#153840}
+#file-transfer-status[data-state=success] {background:#e9f5e1;color:#1d4625;border:1px solid #93b88e}
+#file-transfer-status[data-state=error] {background:#fff0ee;color:#7b2220;border:1px solid #dca29e}

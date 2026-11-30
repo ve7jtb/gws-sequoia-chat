@@ -9,7 +9,7 @@ export function vaultLocation(store){
 }
 
 export function driveLocation(getDrive,parent='root',label='My Drive'){
- return {label,async list(signal){
+ return {label,drive:true,root:parent==='root',async list(signal){
   const drive=await getDrive(),files=[],seen=new Set();let page='';
   do{signal.throwIfAborted();const result=await drive.browseFolder(parent,page,signal);
    files.push(...result.entries);page=result.next||'';

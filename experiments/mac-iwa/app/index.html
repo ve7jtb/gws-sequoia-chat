@@ -10,7 +10,7 @@
 <button id="startup-previous" type="button">Back to vault name</button></div>
 <p id="startup-create-status" role="status"></p></div><div id="startup-panel"></div><details id="startup-connection"><summary>YubiKey connection and security settings</summary><div id="startup-connection-controls"></div></details></div></section><div id="workspace" hidden><section id="onboarding-next" hidden><h2>Create your software identity</h2><p>Your vault is ready. Set your account email, then create a Level 3 or Level 5 software identity. Its secret keys remain protected by the vault; optional hardware backup is a separate operation.</p><button id="onboarding-account">1. Set account email</button><button id="onboarding-existing">2. Use an existing provisioned YubiKey</button><button id="onboarding-identity">3. Create new software keys</button><button id="onboarding-finish">Finish setup</button></section><header class="workspace-header">
 <h1 id="service-title">Sequoia Chat Lab</h1>
-<button id="login">Sign in to Google</button>
+<div class="workspace-session-actions"><button id="login">Sign in to Google</button><button id="workspace-lock" type="button" disabled>Lock vault</button></div>
 <p id="service-lead">One sign-in for Mail, Chat and Drive.</p><p id="account"></p>
 <a id="google-auth" hidden target="_blank" rel="noopener noreferrer">Continue to Google sign-in</a>
 </header>
@@ -90,8 +90,8 @@
 <section id="local-files" class="tab" hidden>
  <h2>Files</h2>
  <p>Drag a file to the other pane, or select it and choose Copy. You can also drop a file from your computer.</p>
- <div id="file-panes" aria-label="File transfers"></div>
  <p id="file-transfer-status" role="status"></p>
+ <div id="file-panes" aria-label="File transfers"></div>
  <dialog id="file-copy-dialog" aria-labelledby="file-copy-title">
   <h3 id="file-copy-title">Copy file</h3><p id="file-copy-summary"></p>
   <label>Protection<select id="file-copy-mode"></select></label>

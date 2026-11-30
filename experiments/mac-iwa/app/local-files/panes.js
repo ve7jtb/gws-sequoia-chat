@@ -3,7 +3,7 @@ import {vaultLocation,localLocation,driveLocation,sftpLocation} from './location
 import {isTextFile} from './editor-window.js';
 import {maxBytes} from './storage.js';
 
-export function initializeFilePanes({drive,own,contacts,identityLabel,contactLabel,encrypt,verify,editFile,changed}){
+export function initializeFilePanes({drive,connectDrive,own,contacts,identityLabel,contactLabel,encrypt,verify,editFile,changed}){
  const $=id=>document.getElementById(id);
  const make=(tag,text)=>{const el=document.createElement(tag);el.textContent=text||'';return el;};
  const root=$('file-panes'),status=$('file-transfer-status'),dialog=$('file-copy-dialog');
@@ -14,6 +14,10 @@ export function initializeFilePanes({drive,own,contacts,identityLabel,contactLab
  const rowType='application/x-sequoia-row';
  const sessions=()=>window.fileSftpSessions?.()||[];
  const permitted=()=>window.vaultIsUnlocked?.()&&!locked;
+ function report(message='',state=''){
+  status.dataset.state=state;
+  status.textContent=message;
+ }
  function choices(pane){
   const selected=pane.location.value;
   const opts=[['vault','Encrypted vault'],['drive','Google Drive'],['local','Local folder…'],...sessions().map(s=>[s.id,'SFTP · '+s.label])];
@@ -133,23 +137,30 @@ export function initializeFilePanes({drive,own,contacts,identityLabel,contactLab
  }
  async function transfer(source,targetPane,entry,folder){
   if(active||!permitted()||!entry)return;
-  if(!targetPane.ready){status.textContent='Open the destination folder first.';return;}
   const target=folder||targetPane.stack.at(-1);
-  if(source===target||source.vault&&target.vault){status.textContent='Choose a different destination.';return;}
-  const controller=new AbortController();active=controller;root.inert=true;
+  // My Drive is a known destination even when its listing requires sign-in.
+  if(!target||(!targetPane.ready&&!target.root)){report('Open the destination folder first.','error');return;}
+  if(source===target||source.vault&&target.vault){report('Choose a different destination.','error');return;}
+  const controller=new AbortController();active=controller;root.inert=true;report();
   try{
    if(folder){
-    status.textContent='Checking destination folder…';
+    report('Checking destination folder…','working');
     await folder.list(controller.signal);
     controller.signal.throwIfAborted();
-    status.textContent='';
+    report();
    }
    const choice=await review(target,entry);if(!choice)return;
-   controller.signal.throwIfAborted();status.textContent='Copying '+entry.name+'…';
+   controller.signal.throwIfAborted();
+   // Keep only the reviewed selection while Google is open. Read and sign
+   // the source file after the configured account has been verified.
+   if(target.drive&&connectDrive)await connectDrive(controller.signal,()=>report('Sign in to Google to continue this copy…','working'));
+   controller.signal.throwIfAborted();report('Copying '+entry.name+'…','working');
    const outputName=await copyEntry({source,target,entry,choice,encrypt,verify,signal:controller.signal});
-   controller.signal.throwIfAborted();status.textContent=choice.mode==='verify'?'Continue in the verification dialog.':'Copied '+outputName+' to '+(target.destination||target.label)+'.';
+   controller.signal.throwIfAborted();
+   if(choice.mode==='verify')report('Continue in the verification dialog.','working');
+   else report('Copy complete. '+outputName+' → '+(target.destination||target.label),'success');
    if(panes.includes(targetPane))await load(targetPane);if(target.vault)await changed();
-  }catch(error){if(!controller.signal.aborted)status.textContent=error.message;}
+  }catch(error){if(!controller.signal.aborted)report(error.message,'error');}
   finally{active=null;root.inert=false;}
  }
  // Chromium may deliver a drop to a child of either pane. Retain the
@@ -188,11 +199,21 @@ export function initializeFilePanes({drive,own,contacts,identityLabel,contactLab
   box.append(location,path,up,refresh,folder,rows,copy);root.append(box);
  }
  function clear(){
-  locked=true;active?.abort();drag=null;cancelReview?.();status.textContent='';
+  locked=true;active?.abort();drag=null;cancelReview?.();report();
   for(const p of panes){reset(p);p.path.textContent='';p.stack=[];p.folder.hidden=true;p.current=p.initial;choices(p);p.location.value=p.initial;}
  }
  window.addEventListener('iwa-files-open',()=>{locked=false;for(const p of panes){if(p.stack.length)load(p);else choose(p);}});
  window.addEventListener('iwa-sftp-sessions',()=>{for(const p of panes){choices(p);if(p.current!==p.location.value&&permitted()){active?.abort();cancelReview?.();p.current=p.initial;p.location.value=p.initial;p.stack=[p.initial==='vault'?vaultLocation(window.localFiles):driveLocation(drive)];load(p);}}});
+ window.addEventListener('iwa-account-changed',()=>{
+  active?.abort();cancelReview?.();report();
+  for(const p of panes)if(p.current==='drive'){
+   p.stack=[driveLocation(drive)];load(p);
+  }
+ });
+ window.addEventListener('iwa-google-account',()=>{
+  if(active||!permitted())return;
+  for(const p of panes)if(p.current==='drive')load(p);
+ });
  window.addEventListener('iwa-vault-locked',clear);window.addEventListener('pagehide',clear);
  return {quickExport(file,toDrive){
   const target=toDrive?driveLocation(drive):{label:'Downloads',write(name,data,encrypted,signal){

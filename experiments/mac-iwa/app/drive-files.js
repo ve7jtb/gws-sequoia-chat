@@ -21,8 +21,9 @@ export function createDriveFiles({fetcher=fetch,clock=()=>Date.now(),gate=()=>{}
  let token='',expires=0,epoch=0;const active=new Set();
  function clear(){epoch++;token='';expires=0;for(const c of active)c.abort();active.clear();}
  function connect(session){clear();gate();if(!session?.scope?.split(' ').includes(DRIVE_SCOPE)||typeof session.token!=='string'||!session.token||!Number.isFinite(session.expiresIn)||session.expiresIn<=0)throw Error('drive.file permission required');token=session.token;expires=clock()+session.expiresIn*1000;}
+ const isConnected=()=>!!token&&clock()<expires;
  function assertConnected(){
-  gate();if(!token||clock()>=expires){clear();throw Error('Sign in to Google from the workspace to use Drive');}
+  gate();if(!isConnected()){clear();throw Error('Sign in to Google from the workspace to use Drive');}
  }
  async function request(path,{json=true,limit=LIMIT,location=false,signal,...options}={}){
   assertConnected();
@@ -86,7 +87,7 @@ export function createDriveFiles({fetcher=fetch,clock=()=>Date.now(),gate=()=>{}
   id(meta.parents[0]);
   return meta;
  }
- return {connect,clear,assertConnected,
+ return {connect,clear,isConnected,assertConnected,
   async browseFolder(parent,page,signal){
    const query=new URLSearchParams({q:"trashed=false and '"+id(parent)+"' in parents",
     fields:'nextPageToken,files(id,name,size,mimeType)',pageSize:'100',orderBy:'folder,name',pageToken:page||''});

@@ -10,7 +10,7 @@ import {build} from 'esbuild';
 const folder=await mkdtemp(path.join(tmpdir(),'iwa-file-panes-'));
 try{
  const html=await readFile(new URL('../app/index.html',import.meta.url),'utf8');
- const controls=html.slice(html.indexOf('<div id="file-panes"'),html.indexOf('<details><summary>Manage encrypted vault files'));
+ const controls=html.slice(html.indexOf('<p id="file-transfer-status"'),html.indexOf('<details><summary>Manage encrypted vault files'));
  const module=await build({entryPoints:[new URL('../app/local-files/panes.js',import.meta.url).pathname],bundle:true,write:false,format:'iife',globalName:'panes'});
  async function exercise(){
   const assert=(condition,message)=>{if(!condition)throw Error(message);};
@@ -18,8 +18,9 @@ try{
   try{
    const item=id=>({id,fingerprint:id,certificate:id,email:id+'@example.invalid'}),keys=['own1','own2'].map(item),contacts=['alice','bob'].map(item);
    const writes=[],imports=[],sftpWrites=[],edited=[];
+   let signedIn=false,authorize,attempts=0,reads=0;
    window.vaultIsUnlocked=()=>true;
-   window.localFiles={add:async file=>imports.push([file.name,file.size]),list:async()=>[{id:'file',size:3,name:'notes.md'}],open:async()=>({name:'notes.md',plain:Uint8Array.of(1,2,3)})};
+   window.localFiles={add:async file=>imports.push([file.name,file.size]),list:async()=>[{id:'file',size:3,name:'notes.md'}],open:async()=>{reads++;return {name:'notes.md',plain:Uint8Array.of(1,2,3)};}};
    window.fileSftpSessions=()=>[{id:'session',label:'user@host',transfer:async(op,fields)=>{
     if(op==='put'){
      // Match the SSH worker, which takes ownership of the upload buffer.
@@ -30,7 +31,15 @@ try{
     return fields.directory==='.'?{directory:'/home/user',entries:[{name:'uploads',directory:true}]}:
      {directory:fields.directory,entries:[]};
    }}];
-   panes.initializeFilePanes({drive:async()=>({browseFolder:async()=>({entries:[]}),writeFile:async(...args)=>writes.push(args.slice(0,4).map(v=>v instanceof Uint8Array?[...v]:v))}),
+   panes.initializeFilePanes({drive:async()=>({browseFolder:async()=>{if(!signedIn)throw Error('Sign in to Google');return {entries:[]};},writeFile:async(...args)=>writes.push(args.slice(0,4).map(v=>v instanceof Uint8Array?[...v]:v))}),
+    connectDrive:async(signal,onSignIn)=>{
+     if(signedIn)return;
+     attempts++;onSignIn();
+     const approved=await new Promise(resolve=>{authorize=resolve;});
+     signal.throwIfAborted();
+     if(!approved)throw Error('Google sign-in cancelled.');
+     signedIn=true;
+    },
     own:()=>keys,contacts:()=>contacts,identityLabel:i=>i.id,contactLabel:i=>i.email,editFile:file=>edited.push(file.id),changed:async()=>{},
     encrypt:async(name,data,choice)=>{const count=choice.mode==='others'?4:2;assert(JSON.parse(choice.binding).length===count,'Every reviewed recipient key is bound');return Uint8Array.of(42);}});
    window.dispatchEvent(new Event('iwa-files-open'));await tick();
@@ -51,10 +60,20 @@ try{
    assert(dialog.open&&document.querySelector('#file-copy-mode').value==='self','Drop opens self-encryption review');
    const mode=document.querySelector('#file-copy-mode');mode.value='others';mode.dispatchEvent(new Event('change'));
    for(const box of document.querySelectorAll('#file-copy-peers input'))box.click();
-   document.querySelector('#file-copy-accept').click();await tick();await tick();
+   document.querySelector('#file-copy-accept').click();await tick();
+   assert(attempts===1&&reads===0&&!writes.length,'Copy waits for sign-in before reading the vault');
+   authorize(false);await tick();
+   assert(reads===0&&!writes.length&&document.querySelector('#file-transfer-status').textContent.includes('cancelled'),'Cancelled login never reads or uploads');
+   dragTo(right);await tick();
+   mode.value='others';mode.dispatchEvent(new Event('change'));
+   for(const box of document.querySelectorAll('#file-copy-peers input'))box.click();
+   document.querySelector('#file-copy-accept').click();await tick();
+   authorize(true);await tick();await tick();
+   assert(attempts===2&&writes.length===1,'One copy resumes after successful sign-in');
    assert(JSON.stringify(writes[0])===JSON.stringify(['root','notes.md.pgp',[42],true]),'Encrypted Drive output '+JSON.stringify(writes)+' '+document.querySelector('#file-transfer-status').textContent+' '+dialog.open+' '+document.querySelector('#file-copy-coverage').textContent);
    row.click();left.lastElementChild.click();mode.value='original';mode.dispatchEvent(new Event('change'));
    document.querySelector('#file-copy-accept').click();await tick();await tick();
+   assert(attempts===2,'Connected Drive never starts another sign-in');
    assert(JSON.stringify(writes[1])===JSON.stringify(['root','notes.md',[1,2,3],false]),'Original bytes via keyboard-accessible button');
    assert([...right.querySelector('select').options].some(o=>o.value==='session'),'Connected SFTP session available');
    const picker=right.querySelector('select');
@@ -78,7 +97,18 @@ try{
    mode.value='original';mode.dispatchEvent(new Event('change'));
    document.querySelector('#file-copy-accept').click();await tick();await tick();
    assert(JSON.stringify(sftpWrites[1])===JSON.stringify(['/home/user','notes.md',[1,2,3]]),'SFTP original copy reaches open folder byte for byte');
-   window.dispatchEvent(new Event('iwa-vault-locked'));assert(!left.querySelector('li'),'Lock clears filenames');
+   const status=document.querySelector('#file-transfer-status');
+   assert(status.dataset.state==='success'&&status.textContent.includes('Copy complete.')&&
+    status.textContent.includes('notes.md')&&status.textContent.includes('/home/user'),'SFTP completion shows the actual filename and path');
+   picker.value='drive';picker.dispatchEvent(new Event('change'));await tick();
+   signedIn=false;
+   dragTo(right);await tick();
+   document.querySelector('#file-copy-accept').click();await tick();
+   const readsBeforeLock=reads;
+   window.dispatchEvent(new Event('iwa-vault-locked'));
+   authorize(true);await tick();
+   assert(reads===readsBeforeLock&&writes.length===2,'Vault lock discards the queued copy');
+   assert(!left.querySelector('li'),'Lock clears filenames');
    document.body.textContent='PASS file panes';
   }catch(error){document.body.textContent='FAIL '+error.message;}
  }
