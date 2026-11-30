@@ -25,6 +25,30 @@ stayed on AI-Host, and PRF outputs were kept out of logs and artifacts. These
 tests do not enroll Touch ID for vault access. FIDO PRF and PIV remain the vault
 unlock methods.
 
+### Chromium release retest (b49985ec7d8b7)
+
+On 2026-11-30, all four live checks passed again on the signed macOS ARM64
+release build `b49985ec7d8b7`. The download matched GitHub’s SHA-256 digest.
+The extracted app passed code-signature, Touch ID entitlement, Gatekeeper,
+and Apple notarization staple checks.
+[Chromium IWA Lab 160.0.8194.0](https://github.com/ve7jtb/chromium/releases/tag/chromium-iwa-lab-160.0.8194.0)
+
+| Signed IWA test | Touch ID registration | Assertion | PRF |
+| --- | --- | --- | --- |
+| ML-DSA-65 | Platform credential, COSE −49 | Signature verified in WASM | Matched the 32-byte registration output |
+| ML-DSA-87 | Platform credential, COSE −50 | Signature verified in WASM | Matched the 32-byte registration output |
+| FIDOnt packed batch | Separate ML-DSA-87 credential. Attestation signature verified against the pinned lab certificate. | Signature verified in WASM | Matched the 32-byte registration output |
+| FIDOnt MTC | Separate ML-DSA-87 credential. Attestation signature verified against the batch key selected by CA ID and serial in the trusted lab metadata. | Signature verified in WASM | Matched the 32-byte registration output |
+
+The first packed attempt failed the AAGUID check because the macOS app shortcut
+opened an older disposable profile without the FIDOnt test flag. On AI-Host, we
+preserved that profile, placed a fresh disposable profile at the shortcut’s
+configured path, and confirmed the release process was running with the flag
+before retrying. Both attestation formats then passed on the same release build.
+The MTC run verified the signature against the pinned batch key. Independent
+Merkle issuance proof validation was outside this test. Vault unlocking remains
+on FIDO PRF and PIV.
+
 ### Run the diagnostic
 
 **Settings → Native passkey** can test a compatible Chromium fork with ES256,

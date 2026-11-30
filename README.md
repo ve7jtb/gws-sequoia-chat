@@ -12,6 +12,11 @@ and PRF tests in a signed IWA using separate ML-DSA-87 credentials. Vault
 unlocking continues to use FIDO PRF and PIV.
 [Test results and diagnostic instructions](experiments/mac-iwa/README.md#native-touch-id-passkey-validation)
 
+All four signed-IWA checks passed again on Chromium IWA Lab `b49985ec7d8b7`.
+The FIDOnt retest passed after correcting a macOS shortcut that had opened
+an older profile without the lab attestation flag.
+[Chromium release retest results](experiments/mac-iwa/README.md#chromium-release-retest-b49985ec7d8b7)
+
 **IWA 0.20.80 passed Local files tests on macOS Chromium.** A synthetic file
 attached in Gmail and Chat Compose. Signed and encrypted OpenPGP exports
 verified on the Mac and after retrieval from Google Drive. The Mac export
