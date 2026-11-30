@@ -75,6 +75,9 @@ export function initializeLocalFiles({window,document,exportPgp,importPgp}){
    link.click();
   }finally{plain.fill(0);}
  }
+ function editFile(file){
+  editors.open(file.id,window.localFiles);
+ }
  function render(files){
   list.replaceChildren();
   for(const file of files){
@@ -87,7 +90,7 @@ export function initializeLocalFiles({window,document,exportPgp,importPgp}){
      const edit=document.createElement('button');
      edit.textContent='Edit';
      edit.onclick=()=>{
-      try{editors.open(file.id,window.localFiles);}
+      try{editFile(file);}
       catch(error){status.textContent=error.message;}
      };
      row.append(edit);
@@ -161,5 +164,5 @@ export function initializeLocalFiles({window,document,exportPgp,importPgp}){
  window.addEventListener('iwa-vault-unlocked',()=>{panel.hidden=false;refreshUnlockKey();});
  panel.hidden=!window.vaultIsUnlocked?.();
  refreshUnlockKey();
- return {refresh:()=>run(refresh)};
+ return {refresh:()=>run(refresh),editFile};
 }

@@ -431,7 +431,7 @@ async function bootstrap(){
  const localFilesUi=initializeLocalFiles({window,document,exportPgp:reviewLocalPgp,importPgp:reviewLocalPgpImport});
  const {initializeFilePanes}=await import('./local-files/panes.js');
  filePanes=initializeFilePanes({drive:driveTransport,own:()=>sendIdentities,contacts:()=>contacts,identityLabel,contactLabel,
-  encrypt:encryptPaneFile,verify:reviewLocalPgpImport,changed:localFilesUi.refresh});
+  encrypt:encryptPaneFile,verify:reviewLocalPgpImport,editFile:localFilesUi.editFile,changed:localFilesUi.refresh});
  const {initializeFileBackup}=await import('./local-files/backup-ui.js');
  initializeFileBackup({window,document,transport:driveTransport,
   identities:()=>sendIdentities.filter(backupSigningIdentity).map(identity=>({id:identity.id,label:identityLabel(identity)})),

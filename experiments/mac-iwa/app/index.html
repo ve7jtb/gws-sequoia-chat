@@ -92,14 +92,14 @@
  <p>Drag a file to the other pane, or select it and choose Copy. You can also drop a file from your computer.</p>
  <div id="file-panes" aria-label="File transfers"></div>
  <p id="file-transfer-status" role="status"></p>
- <dialog id="file-copy-dialog"><form method="dialog">
-  <h3>Copy file</h3><p id="file-copy-summary"></p>
+ <dialog id="file-copy-dialog" aria-labelledby="file-copy-title">
+  <h3 id="file-copy-title">Copy file</h3><p id="file-copy-summary"></p>
   <label>Protection<select id="file-copy-mode"></select></label>
   <label id="file-copy-sign-label">Sign with<select id="file-copy-sign"></select></label>
   <fieldset id="file-copy-peer-label"><legend>Additional recipients</legend><div id="file-copy-peers"></div></fieldset>
   <p id="file-copy-coverage"></p>
-  <button value="cancel" type="submit">Cancel</button><button id="file-copy-accept" value="copy" type="submit">Continue</button>
- </form></dialog>
+  <button id="file-copy-cancel" type="button">Cancel</button><button id="file-copy-accept" type="button">Continue</button>
+ </dialog>
  <details><summary>Manage encrypted vault files</summary>
  <p>Files are encrypted with a dedicated ML-KEM-1024 + X448 key in your vault. Use the separate Drive backup below to copy your encrypted files off this device.</p>
  <p>Open a Markdown file for inline formatting and a read-only Preview.</p>

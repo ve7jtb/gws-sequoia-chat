@@ -17,18 +17,37 @@ try{
   const tick=()=>new Promise(resolve=>setTimeout(resolve,10));
   try{
    const item=id=>({id,fingerprint:id,certificate:id,email:id+'@example.invalid'}),keys=['own1','own2'].map(item),contacts=['alice','bob'].map(item);
-   const writes=[],imports=[];
+   const writes=[],imports=[],sftpWrites=[],edited=[];
    window.vaultIsUnlocked=()=>true;
    window.localFiles={add:async file=>imports.push([file.name,file.size]),list:async()=>[{id:'file',size:3,name:'notes.md'}],open:async()=>({name:'notes.md',plain:Uint8Array.of(1,2,3)})};
-   window.fileSftpSessions=()=>[{id:'session',label:'user@host',transfer:async()=>({directory:'/tmp',entries:[]})}];
+   window.fileSftpSessions=()=>[{id:'session',label:'user@host',transfer:async(op,fields)=>{
+    if(op==='put'){
+     // Match the SSH worker, which takes ownership of the upload buffer.
+     const bytes=structuredClone(fields.bytes,{transfer:[fields.bytes.buffer]});
+     sftpWrites.push([fields.directory,fields.name,[...bytes]]);
+     return;
+    }
+    return fields.directory==='.'?{directory:'/home/user',entries:[{name:'uploads',directory:true}]}:
+     {directory:fields.directory,entries:[]};
+   }}];
    panes.initializeFilePanes({drive:async()=>({browseFolder:async()=>({entries:[]}),writeFile:async(...args)=>writes.push(args.slice(0,4).map(v=>v instanceof Uint8Array?[...v]:v))}),
-    own:()=>keys,contacts:()=>contacts,identityLabel:i=>i.id,contactLabel:i=>i.email,changed:async()=>{},
-    encrypt:async(name,data,choice)=>{assert(choice.peers.join(',')==='alice,bob','Both contacts should be selected');assert(JSON.parse(choice.binding).length===4,'Four key bindings');return Uint8Array.of(42);}});
+    own:()=>keys,contacts:()=>contacts,identityLabel:i=>i.id,contactLabel:i=>i.email,editFile:file=>edited.push(file.id),changed:async()=>{},
+    encrypt:async(name,data,choice)=>{const count=choice.mode==='others'?4:2;assert(JSON.parse(choice.binding).length===count,'Every reviewed recipient key is bound');return Uint8Array.of(42);}});
    window.dispatchEvent(new Event('iwa-files-open'));await tick();
    const [left,right]=document.querySelectorAll('.file-pane'),row=left.querySelector('li button'),dialog=document.querySelector('dialog');
-   const transfer=new DataTransfer();
-   row.dispatchEvent(new DragEvent('dragstart',{bubbles:true,dataTransfer:transfer}));
-   right.dispatchEvent(new DragEvent('drop',{bubbles:true,cancelable:true,dataTransfer:transfer}));await tick();
+   row.dispatchEvent(new MouseEvent('dblclick',{bubbles:true}));
+   row.dispatchEvent(new KeyboardEvent('keydown',{key:'Enter',bubbles:true,cancelable:true}));
+   assert(edited.join(',')==='file,file','Double-click and Enter open the vault file in the editor');
+   function dragTo(target){
+    const row=left.querySelector("li button");
+    const transfer=new DataTransfer();
+    row.dispatchEvent(new DragEvent('dragstart',{bubbles:true,dataTransfer:transfer}));
+    const hover=new DragEvent('dragover',{bubbles:true,cancelable:true,dataTransfer:transfer});
+    target.dispatchEvent(hover);assert(hover.defaultPrevented,'Target accepts the internal drag');
+    target.dispatchEvent(new DragEvent('drop',{bubbles:true,cancelable:true,dataTransfer:transfer}));
+    row.dispatchEvent(new DragEvent('dragend',{bubbles:true,dataTransfer:transfer}));
+   }
+   dragTo(right);await tick();
    assert(dialog.open&&document.querySelector('#file-copy-mode').value==='self','Drop opens self-encryption review');
    const mode=document.querySelector('#file-copy-mode');mode.value='others';mode.dispatchEvent(new Event('change'));
    for(const box of document.querySelectorAll('#file-copy-peers input'))box.click();
@@ -49,14 +68,23 @@ try{
    for(let i=0;i<100&&!imports.length;i++)await tick();
    assert(JSON.stringify(imports[0])===JSON.stringify(['from-folder.eml',2]),'Import local folder file '+JSON.stringify(imports)+' '+document.querySelector('#file-transfer-status').textContent);
    picker.value='session';picker.dispatchEvent(new Event('change'));await tick();
-   assert(right.querySelector('.file-path').textContent==='user@host','Browse open SFTP session');
+   assert(right.querySelector('.file-path').textContent==='user@host · /home/user','Browse open SFTP session');
+   dragTo(right.querySelector('li button'));await tick();
+   const summary=document.querySelector('#file-copy-summary');
+   assert(dialog.open&&summary.textContent.includes('notes.md.pgp')&&summary.textContent.includes('/home/user/uploads'),'Drop on remote folder reviews exact location and encrypted filename '+summary.textContent+' '+document.querySelector('#file-transfer-status').textContent);
+   document.querySelector('#file-copy-accept').click();await tick();await tick();
+   assert(JSON.stringify(sftpWrites[0])===JSON.stringify(['/home/user/uploads','notes.md.pgp',[42]]),'SFTP encrypted copy reaches selected folder');
+   dragTo(right);await tick();
+   mode.value='original';mode.dispatchEvent(new Event('change'));
+   document.querySelector('#file-copy-accept').click();await tick();await tick();
+   assert(JSON.stringify(sftpWrites[1])===JSON.stringify(['/home/user','notes.md',[1,2,3]]),'SFTP original copy reaches open folder byte for byte');
    window.dispatchEvent(new Event('iwa-vault-locked'));assert(!left.querySelector('li'),'Lock clears filenames');
    document.body.textContent='PASS file panes';
   }catch(error){document.body.textContent='FAIL '+error.message;}
  }
- const file=path.join(folder,'test.html');await writeFile(file,controls+'<script>'+module.outputFiles[0].text+'\n('+exercise.toString()+')();</script>');
+ const file=path.join(folder,'test.html');await writeFile(file,`<meta http-equiv="Content-Security-Policy" content="form-action 'none'">`+controls+'<script>' +module.outputFiles[0].text+'\n('+exercise.toString()+')();</script>');
  const output=execFileSync(process.env.CHROME_BIN||'/Applications/Chromium.app/Contents/MacOS/Chromium',
   ['--headless','--disable-gpu','--disable-background-networking','--no-first-run','--user-data-dir='+path.join(folder,'profile'),'--virtual-time-budget=10000','--dump-dom','file://'+file],{encoding:'utf8',timeout:30000,stdio:['ignore','pipe','pipe']});
  assert.ok(output.includes('<body>PASS file panes</body>'),output.match(/<body>FAIL [^<]*/)?.[0]||'Browser check did not complete');
- console.log('PASS browser drag-and-drop, multi-recipient review, original copy, SFTP list and lock cleanup');
+ console.log('PASS editor gestures, Drive and SFTP drag-and-drop, encrypted and original copies, and lock cleanup');
 }finally{await rm(folder,{recursive:true,force:true});}

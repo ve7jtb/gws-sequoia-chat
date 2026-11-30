@@ -47,7 +47,8 @@ export function localLocation(handle){
 
 export function sftpLocation(session,directory='.',label=session.label){
  let path;
- return {label,async list(signal){
+ return {label, get destination(){return session.label+' · '+(path||directory);},
+  async list(signal){
   const result=await session.transfer('browse',{directory},signal);
   path=result.directory;return result.entries;
  },child:row=>sftpLocation(session,path.replace(/\/$/,'')+'/'+safeName(row.name),row.name),

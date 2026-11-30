@@ -41,12 +41,16 @@ export async function copyEntry({source,target,entry,choice,encrypt,verify,signa
   if(choice.mode==='verify'&&target.vault)return await verify(new File([plain],name));
   if(choice.mode==='original'){
    await target.write(name,plain,false,signal);
+   signal.throwIfAborted();
+   return name;
   }else{
    if(target.vault||!['self','others'].includes(choice.mode))throw Error('Invalid transfer protection.');
    cipher=await encrypt(name,plain,choice,signal);signal.throwIfAborted();
-   await target.write(safeName(name+'.pgp'),cipher,true,signal);
+   const encryptedName=safeName(name+'.pgp');
+   await target.write(encryptedName,cipher,true,signal);
+   signal.throwIfAborted();
+   return encryptedName;
   }
-  signal.throwIfAborted();
  }finally{
   // SFTP can transfer ownership of a buffer to its worker.
   if(plain?.byteLength)plain.fill(0);
