@@ -1,0 +1,24 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Sequoia FIDOnt Attestation Diagnostic</title>
+<main>
+<h1>FIDOnt attestation diagnostic</h1>
+<p>Load independently verified public lab trust data. For each format, create a disposable Touch ID test credential and verify an assertion with it.</p>
+<p>The platform authenticator may retain the test credential. The diagnostic keeps PRF comparison state in memory and does not enroll a vault unlock method.</p>
+<label for="native-passkey-algorithm">Signing algorithm</label>
+<select id="native-passkey-algorithm"><option>ML-DSA-87</option></select>
+<label for="native-passkey-attestation-format">Attestation format</label>
+<select id="native-passkey-attestation-format"><option value="packed">Packed batch</option><option value="mtc">MTC</option></select>
+<label for="native-passkey-trust">Public FIDOnt lab trust JSON</label>
+<input id="native-passkey-trust" type="file" accept=".json,application/json">
+<div>
+<button id="native-passkey-check" type="button">Check browser support</button>
+<button id="native-passkey-create" type="button" disabled>Create test passkey…</button>
+<button id="native-passkey-assert" type="button" disabled>Verify assertion</button>
+</div>
+<pre id="native-passkey-status" role="status" aria-live="polite"></pre>
+</main>
+<script type="module" src="/native-passkey-ui.js"></script>
+</html>

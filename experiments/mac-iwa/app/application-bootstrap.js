@@ -10,7 +10,7 @@ const scripts=[
  {src:'/format.js'}, {src:'/message-client.js'}, {src:'/app.js'},
  {src:'/ctap2-ui.js',module:true}, {src:'/vault-ui.js',module:true}, {src:'/wasm-test.js'},
  {src:'/google-browser.js',module:true}, {src:'/google-transport.js',module:true},
- {src:'/startup-ui.js',module:true},
+ {src:'/startup-ui.js',module:true}, {src:'/native-passkey-ui.js',module:true},
 ];
 const backup={src:'/backup-ui.js',module:true};
 // Keep the same fixed Trusted Types allowlist for initial and deferred load.

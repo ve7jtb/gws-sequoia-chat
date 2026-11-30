@@ -284,6 +284,20 @@ pub fn provisioning_verify_mldsa65(public: &[u8], msg: &[u8], context: &[u8], si
     VerifyingKey::<MlDsa65>::decode(&public).verify_with_context(msg, context, &signature)
 }
 
+/// Verify plain ML-DSA-87 over the full WebAuthn transcript with empty context.
+#[wasm_bindgen]
+pub fn webauthn_verify_mldsa87(public: &[u8], msg: &[u8], signature: &[u8]) -> bool {
+    use ml_dsa::{MlDsa87, Signature, VerifyingKey};
+    if msg.len() > 32768 {
+        return false;
+    }
+    // Fixed-width conversion rejects truncated or oversized COSE keys and signatures.
+    let Ok(public) = public.try_into() else { return false };
+    let Ok(signature) = signature.try_into() else { return false };
+    let Some(signature) = Signature::<MlDsa87>::decode(&signature) else { return false };
+    VerifyingKey::<MlDsa87>::decode(&public).verify_with_context(msg, b"", &signature)
+}
+
 /// Sign a local provisioning transcript with an explicit FIPS 204 context.
 #[wasm_bindgen]
 pub fn provisioning_sign_mldsa65(seed: Vec<u8>, msg: &[u8], context: &[u8]) -> Result<Vec<u8>, JsValue> {

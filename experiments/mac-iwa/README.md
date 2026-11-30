@@ -1,5 +1,63 @@
 # Sequoia Chat Lab — experimental IWA
 
+## Native Touch ID passkey validation
+
+On 2026-11-30, the signed macOS Chromium IWA Lab test build `75aa4e1325f81`
+ran these checks in disposable profiles with signed IWAs. Each registration
+offered exactly one COSE algorithm and required a platform authenticator and
+user verification. The IWA verified the assertion over the authenticator data
+and client-data hash. It also checked the challenge, signed IWA origin,
+namespaced RP ID hash, credential ID, and user-presence and verification flags.
+
+| Signed diagnostic | Registration | Assertion | PRF |
+| --- | --- | --- | --- |
+| 0.20.95 | ML-DSA-65 (COSE −49) | Signature verified in WASM | Same 32-byte output on creation and assertion |
+| 0.20.96 | ML-DSA-87 (COSE −50) | Signature verified in WASM | Same 32-byte output on creation and assertion |
+| 0.20.97, FIDOnt packed | Separate ML-DSA-87 credential. Attestation signature verified against the pinned lab certificate. | Signature verified in WASM | Same 32-byte output on creation and assertion |
+| 0.20.97, FIDOnt MTC | Separate ML-DSA-87 credential. Attestation signature verified against the batch key selected by the CA ID and serial in the trusted lab metadata. | Signature verified in WASM | Same 32-byte output on creation and assertion |
+
+Both FIDOnt registrations ran directly from the signed IWA on AI-Host and checked
+the FIDOnt lab AAGUID. The MTC result establishes signature binding to the pinned
+lab metadata. Independent Merkle issuance proof validation was outside this
+test. Versions 0.20.95–0.20.97 were private diagnostic builds. The browser's lab
+attestation flag was enabled only for the two FIDOnt runs. The signing material
+stayed on AI-Host, and PRF outputs were kept out of logs and artifacts. These
+tests do not enroll Touch ID for vault access. FIDO PRF and PIV remain the vault
+unlock methods.
+
+### Run the diagnostic
+
+**Settings → Native passkey** can test a compatible Chromium fork with ES256,
+ML-DSA-65, or ML-DSA-87. The diagnostic requests the signed package hostname as
+the RP ID. This fork uses `isolated-app://<package-id>` as the authenticator RP
+namespace. The IWA enables WebAuthn creation and assertion only for itself.
+
+For an isolated FIDOnt test, first build the normal WASM and IWA assets. From
+`experiments/mac-iwa`, run the following with the release signing and OAuth
+configuration unset. The lab uses a separate local signing key and has no
+update manifest.
+
+```sh
+PQ_MAIL_NATIVE_PASSKEY_LAB=1 node build.mjs
+```
+
+Install `build/sequoia-native-passkey-lab.swbn` in a disposable profile of the
+compatible signed fork. Start the fork on the machine that already holds the
+lab provisioning material, with `--touch-id-fidont-test-attestation` pointing
+to that local test directory. Import an independently prepared public JSON file
+with `packed.certificate` (DER), `packed.publicKey` (the raw ML-DSA-87 public
+key extracted from that certificate), `mtc.caId`, `mtc.serial`, and
+`mtc.coseKey` (the corresponding trusted public metadata entry). Encode byte
+strings as unpadded base64url and the serial as a safe JSON integer. The file
+picker reads the public JSON locally.
+
+Choose **Packed batch**, create a test passkey, approve Touch ID, and verify the
+assertion with a second Touch ID approval. Record the result before switching
+to **MTC**, then repeat with a fresh test passkey. Changing the format clears
+the in-memory credential record. The authenticator may retain the disposable
+credential. With WASM built, run `node --test tests/native-passkey.test.mjs`
+from `experiments/mac-iwa` for the automated checks.
+
 ## Web Smart Card replaces the native helper
 
 The IWA uses Web Smart Card for YubiKey operations on macOS and ChromeOS.
@@ -2636,8 +2694,9 @@ must refer to an existing key; it is not inferred from the currently inserted ke
 performs a PIN-free public-key read; add `--apply` to save that public mapping,
 then select the classical PIV option in Vault. It never creates token keys.
 
-Chromium does not offer ordinary WebAuthn from an IWA origin. The experiment's
-existing scoped extension therefore opens an extension-owned PRF chooser. Its
+The Chromium builds used for this earlier vault prototype did not offer
+ordinary WebAuthn from an IWA origin. The prototype's scoped extension opened
+an extension-owned PRF chooser. Its
 stable extension ID is the RP scope, **not** the PQ Mail website RP. Start with
 an assertion to discover an existing credential; creation is a separate explicit
 choice after that attempt, with a fresh random user handle and required user

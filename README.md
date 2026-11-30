@@ -4,6 +4,14 @@ The IWA uses Web Smart Card for YubiKey operations. The browser extension
 handles Google OAuth and Chat attachments only.
 [Supported IWA hardware and vault paths](experiments/mac-iwa/README.md#web-smart-card-replaces-the-native-helper)
 
+**Native Touch ID passed signed-IWA WebAuthn tests on macOS.** ML-DSA-65 and
+ML-DSA-87 platform credentials registered successfully, their assertion signatures
+verified in WebAssembly, and each assertion reproduced its registration’s 32-byte
+PRF output. FIDOnt packed batch and MTC also passed registration, assertion,
+and PRF tests in a signed IWA using separate ML-DSA-87 credentials. Vault
+unlocking continues to use FIDO PRF and PIV.
+[Test results and diagnostic instructions](experiments/mac-iwa/README.md#native-touch-id-passkey-validation)
+
 **IWA 0.20.80 passed Local files tests on macOS Chromium.** A synthetic file
 attached in Gmail and Chat Compose. Signed and encrypted OpenPGP exports
 verified on the Mac and after retrieval from Google Drive. The Mac export
