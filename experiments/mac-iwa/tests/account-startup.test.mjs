@@ -24,7 +24,7 @@ function application(savedEmail){
   focus(){this.focused=true;},classList:{toggle(){},remove(){}},addEventListener(name,fn){this.listeners.set(name,fn);},replaceChildren(){this.options=[];this.value='';},
   append(child){this.options.push(child);if(this.options.length===1)this.value=child.value;},close(){this.open=false;},showModal(){this.open=true;}};}
  const node=id=>{if(!nodes.has(id)){const e=element();if(id==='transport')e.value='mail';nodes.set(id,e);}return nodes.get(id);};
- const services=['mail','chat','drive'].map(service=>Object.assign(node(service+'-nav'),{dataset:{service}}));
+ const services=['mail','chat','drive'].map(service=>Object.assign(node(service==='drive'?'files-on-drive':service+'-nav'),{dataset:{service}}));
  const tabs=['inbox','compose','drive-files','account-settings','contacts','identities','ssh','local-files','vault','diagnostics','fido-tests','google-browser'];
  for(const name of tabs)node(name).id=name;
  node('transport').dispatchEvent=event=>node('transport').listeners.get(event.type)?.();
@@ -40,6 +40,7 @@ function application(savedEmail){
   './identities/providers.js':{createProviderSelection},
   './ssh/ui.js':{initializeSsh:()=>({refresh:async()=>{}})},
   './local-files/ui.js':{initializeLocalFiles:()=>({refresh(){}})},
+  './local-files/panes.js':{initializeFilePanes(){}},
   './local-files/backup-ui.js':{initializeFileBackup(){}},
   './software-ui.js':{initializeSoftwareUi:()=>({refresh:async()=>{}})},
   './identities/client.js':{},
@@ -77,7 +78,7 @@ test('empty and saved IWA settings both start without native or Google calls',as
   assert.match(a.node('account').textContent,email?/sender@example.invalid/:/No Google account/);
   await a.context.refreshCertificates();assert.equal(a.native.length,0);
   if(!email){
-   for(const open of [()=>a.click('login'),...['mail','chat','drive'].map(name=>()=>a.node(name+'-nav').onclick())]){
+   for(const open of [()=>a.click('login'),...['mail-nav','chat-nav','files-on-drive'].map(id=>()=>a.node(id).onclick())]){
     a.context.tab('home');a.node('account-email').focused=false;
     await open();
     assert.match(a.node('result').textContent,/Settings → Account/);
@@ -104,50 +105,20 @@ test('Local files picker holds IDs until signing and the explicit export destina
  const file={id:'local',name:'saved.md',size:4};
  const own={id:'own',email,fingerprint:'A'.repeat(64),profile:'level3',version:6,pqSigning:true};
  const peer={id:'peer',email:'peer@example.invalid',fingerprint:'B'.repeat(64),version:6,pqEncryption:true,certificate:btoa('recipient')};
- let reads=0,signatures=0,exports=[],uploads=[];
+ let reads=0;
  context.window.vaultIsUnlocked=()=>true;
  context.window.localFiles={
   async list(){return [file];},
   async open(id){assert.equal(id,file.id);reads++;return {name:file.name,plain:Uint8Array.of(1,2,3,4)};},
   async add(){assert.fail('Import preview must not save anything.');},
  };
- const create=context.document.createElement;
- context.document.createElement=tag=>Object.assign(create(tag),{
-  setAttribute(){},click(){exports.push({name:this.download,url:this.href});},
- });
+ const element=context.document.createElement;
+ context.document.createElement=tag=>Object.assign(element(tag),{setAttribute(){}});
  const cipher=mime.b64(Uint8Array.of(0xc1,2,6,0,0xd2,2,2,0));
- context.Blob=Blob;
- context.URL={createObjectURL(blob){
-  assert.equal(blob.type,'application/pgp-encrypted');
-  assert.equal(blob.size,mime.bytes64(cipher).length);
-  return 'blob:test';
- },revokeObjectURL(){}};
- context.window.hardwareTransport.dispatch=async op=>{
-  if(op==='chat-selected-signing-material')return {review:'a'.repeat(48),senderEmail:email,senderCertificate:btoa('sender'),signingFingerprint:own.fingerprint};
-  assert.equal(op,'chat-sign-digest');signatures++;return {};
- };
- Object.assign(context,{own,peer,certs:{async trustedContact(id){assert.equal(id,peer.id);return peer;},async assertContact(){}},
-  selection:{async get(id){assert.equal(id,own.id);return own;},async assert(){},nativeBinding:()=>own,async validateMaterial(){}},
- });
- context.reviewEngine=createComposeReviews({certificateStore:context.certs,identitySelection:context.selection});
- vm.runInContext('contacts=[peer];sendIdentities=[own];certificateStore=certs;identitySelection=selection;composeReviews=reviewEngine;',context);
- const drive=createDriveFiles({fetcher:async(_url,{body})=>{
-  const bytes=new Uint8Array(await body.arrayBuffer());
-  assert(Buffer.from(bytes).includes(Buffer.from(mime.bytes64(cipher))));
-  assert(!new TextDecoder().decode(bytes).includes(file.name));
-  uploads.push(bytes);
-  return Response.json({id:'drive_id',name:'encrypted-test.pgp'});
- }});
- context.window.googleTransport.drive=drive;
- Object.assign(a.modules,{
-  './local-files/attachments.js':attachments,'./message-mime.js':mime,'./drive-files.js':{createDriveFiles:()=>drive},
-  './signing-session.js':{async signAndEncrypt(material,compose,sign){
-   assert.equal(material.service,'Local files');
-   assert.deepEqual(compose.attachments,[{name:file.name,data:'AQIDBA=='}]);
-   await sign({});
-   return {cipher};
-  }},
- });
+ Object.assign(context,{own,peer,destinations:[]});
+ vm.runInContext('contacts=[peer];sendIdentities=[own];filePanes={quickExport:(file,toDrive)=>destinations.push([file.id,toDrive])};',context);
+ const drive=createDriveFiles();context.window.googleTransport.drive=drive;
+ Object.assign(a.modules,{'./local-files/attachments.js':attachments,'./message-mime.js':mime});
  for(const service of ['mail','chat']){
   node('transport').value=service;
   await a.click('compose-local-files');
@@ -157,22 +128,12 @@ test('Local files picker holds IDs until signing and the explicit export destina
   assert.equal(reads,0);
   context.clearLocalFileSelection();
  }
- const review=()=>{
-  context.reviewLocalPgp(file);
-  node('local-pgp-signer').value=own.id;node('local-pgp-recipient').value=peer.id;
- };
- review();await a.click('local-pgp-export');
- assert.deepEqual(exports,[{name:'saved.md.pgp',url:'blob:test'}]);
- assert.equal(uploads.length,0);
- review();await a.click('local-pgp-drive');
+ context.reviewLocalPgp(file);await a.click('local-pgp-export');
+ context.reviewLocalPgp(file);await a.click('local-pgp-drive');
  assert.match(node('local-pgp-status').textContent,/Sign in to Google/);
- assert.equal(signatures,1);
  drive.connect({scope:DRIVE_SCOPE,token:'fixture',expiresIn:60});
  await a.click('local-pgp-drive');
- assert.equal(uploads.length,1);
- assert.equal(exports.length,1);
- assert.equal(reads,2);
- assert.equal(signatures,2);
+ assert.equal(JSON.stringify(context.destinations),JSON.stringify([[file.id,false],[file.id,true]]));
  assert.equal(a.native.length,0);
  assert.equal(a.network.length,0);
  await context.reviewLocalPgpImport(new File([mime.bytes64(cipher)],'sample.pgp'));
@@ -363,7 +324,11 @@ test('unlocked workspace opens at home and scopes service actions and settings t
  assert.equal(a.node('transport').value,'chat');
  assert.equal(a.node('inbox').hidden,false);
  assert.equal(a.node('drive-files-tab').hidden,true);
- a.node('drive-nav').onclick();
+ a.context.window.vaultIsUnlocked=()=>true;
+ a.context.tab('local-files');
+ assert.equal(a.node('local-files').hidden,false);
+ assert.equal(a.node('file-locations').hidden,false);
+ a.node('files-on-drive').onclick();
  assert.equal(a.node('drive-files').hidden,false);
  assert.equal(a.node('file-locations').hidden,false);
  a.node('settings-nav').onclick();
@@ -379,4 +344,42 @@ test('home reflects an unlocked vault when startup finished before the unlock',a
  a.context.window.vaultIsUnlocked=()=>true;
  a.context.window.dispatchEvent(new Event('iwa-workspace-home'));
  assert.equal(a.node('result').textContent,'Vault unlocked. Sign in to Google to open Mail, Chat and Drive.');
+});
+
+test('the local email picker and its label appear only in Mail across service switches',async()=>{
+ const a=application('sender@example.invalid');
+ await a.start();
+ for(const service of ['mail','chat','drive','mail']){
+  a.node(service==='drive'?'files-on-drive':service+'-nav').onclick();
+  assert.equal(a.node('local-mail').hidden,service!=='mail');
+  assert.equal(a.node('local-mail-label').hidden,service!=='mail');
+ }
+});
+
+test('file export routes reviewed personal keys and both trusted contacts into one signing operation',async()=>{
+ const email='owner@example.invalid',a=application(email);await a.start();
+ const transfer=await import('../app/local-files/transfer.js');
+ const row=(id,address)=>({id,email:address,certificate:btoa(id),fingerprint:id.repeat(64),version:6,recipientKey:id});
+ const owner=row('A',email),other=row('B',email),peers=[row('C','first@example.invalid'),row('D','second@example.invalid')];
+ const choices=[owner,other];let signed=0;
+ const c=a.context;c.window.vaultIsUnlocked=()=>true;
+ c.model={get:async()=>owner,list:async()=>({choices}),nativeBinding:i=>i,validateMaterial:async()=>{},assert:async()=>{}};
+ c.trust={trustedContact:async id=>peers.find(p=>p.id===id),assertContact:async()=>{}};
+ vm.runInContext('identitySelection=model;certificateStore=trust;',c);
+ c.window.hardwareTransport.dispatch=async op=>{
+  if(op==='chat-selected-signing-material')return {senderEmail:email,senderCertificate:owner.certificate};
+  assert.equal(op,'chat-sign-digest');signed++;
+ };
+ Object.assign(a.modules,{'./local-files/transfer.js':transfer,'./local-files/attachments.js':attachments,'./message-mime.js':mime,
+  './signing-session.js':{async signAndEncrypt(material,compose,sign){
+   assert.equal(material.recipientCertificate,owner.certificate);
+   assert.deepEqual(Array.from(material.additionalRecipients,r=>r.certificate),[other,...peers].map(r=>r.certificate));
+   assert.deepEqual(Array.from(compose.fileRecipients),[email,...peers.map(p=>p.email)]);
+   assert.equal(compose.attachments[0].data,'AP8=');await sign({});return {cipher:'RFo='};
+  }}});
+ const choice={signer:owner.id,peers:peers.map(p=>p.id),binding:transfer.recipientBinding([other,owner,...peers])};
+ const output=await c.encryptPaneFile('file.bin',Uint8Array.of(0,255),choice,new AbortController().signal);
+ assert.deepEqual(Array.from(output),[68,90]);assert.equal(signed,1);
+ choices.pop();await assert.rejects(c.encryptPaneFile('file.bin',Uint8Array.of(0),choice,new AbortController().signal),/changed/);
+ assert.equal(signed,1);
 });

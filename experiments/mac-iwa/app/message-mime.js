@@ -112,7 +112,9 @@ export async function readMessage(packet,material,verify){
   // The original To stays in the signed MIME for a sender copy. Allow a
   // different To only for a copy opened with the selected own certificate.
   const recipient=packet.recipient.toLowerCase(),to=(outer.to||[]);
-  const bound=outer.headers.filter(h=>h.key.toLowerCase()==='to').length===1&&to.length===1&&!!to[0].address&&(to[0].address.toLowerCase()===recipient||(packet.ownCopy===true&&email===recipient));
+  const fileBundle=outer.headers.filter(h=>h.key.toLowerCase()==='x-sequoia-file-transfer').map(h=>h.value).join(',')==='1';
+  const addressed=fileBundle&&to.length>0&&to.length<=16&&to.every(t=>typeof t.address==='string')&&to.some(t=>t.address.toLowerCase()===recipient);
+  const bound=outer.headers.filter(h=>h.key.toLowerCase()==='to').length===1&&(addressed||to.length===1&&!!to[0].address&&(to[0].address.toLowerCase()===recipient||(packet.ownCopy===true&&email===recipient)));
   if(!result.verified||signatures.length!==1||signatures[0].fingerprint!==packet.expectedFingerprint||email!==packet.expectedEmail.toLowerCase()||!bound||!signatures[0].trusted)throw Error('Decrypted bundle failed sender, recipient, signature or trust checks');
   result.notice='Authenticated encryption; signature verified by baseline Sequoia WASM.';
  }
@@ -120,7 +122,7 @@ export async function readMessage(packet,material,verify){
 }
 // Compose both alternatives and attachments in the IWA. Base64 keeps arbitrary
 // bytes and UTF-8 text out of MIME delimiters; random boundaries cannot collide.
-export function composeMime({sender,recipient,subject,body,html,attachments}){
+export function composeMime({sender,recipient,subject,body,html,attachments,fileRecipients}){
  const address=s=>{if(typeof s!=='string'||!/^[^\s<>@]+@[^\s<>@]+$/.test(s)||/[\r\n\x00-\x1f]/.test(s))throw Error('Invalid mailbox');return s;};
  address(sender);address(recipient);if(!subject||subject.length>500||/[\r\n\x00-\x1f]/.test(subject))throw Error('Invalid subject');
  if(!Array.isArray(attachments)||attachments.length>10)throw Error('Too many attachments');let total=0;
@@ -132,5 +134,11 @@ export function composeMime({sender,recipient,subject,body,html,attachments}){
  let content=html?'Content-Type: multipart/alternative; boundary="'+alt+'"\r\n\r\n--'+alt+'\r\n'+leaf('text/plain; charset=utf-8',encoded(body))+'\r\n--'+alt+'\r\n'+leaf('text/html; charset=utf-8',encoded(html))+'\r\n--'+alt+'--\r\n':leaf('text/plain; charset=utf-8',encoded(body));
  if(attachments.length){let mixed='Content-Type: multipart/mixed; boundary="'+mix+'"\r\n\r\n--'+mix+'\r\n'+content;
   for(const a of attachments){if(!a.name||a.name.length>150||/[\x00-\x1f\x7f/\\]/.test(a.name))throw Error('Invalid attachment name');total+=bytes64(a.data).length;if(total>131072)throw Error('Attachments exceed 128 KiB');mixed+='\r\n--'+mix+'\r\n'+leaf('application/octet-stream',a.data,"Content-Disposition: attachment; filename*=UTF-8''"+encodeURIComponent(a.name).replace(/'/g,'%27')+'\r\n');}content=mixed+'\r\n--'+mix+'--\r\n';}
- const raw=utf('From: '+sender+'\r\nTo: '+recipient+'\r\nSubject: '+words.join('\r\n ')+'\r\nMIME-Version: 1.0\r\n'+content);if(raw.length>LIMIT)throw Error('Encoded MIME exceeds 256 KiB');return b64(raw);
+ let to=recipient;
+ if(fileRecipients){
+  if(!Array.isArray(fileRecipients)||!fileRecipients.includes(recipient)||fileRecipients.length>16)throw Error('Invalid file recipients');
+  for(const email of fileRecipients){address(email);if(/[,:;]/.test(email))throw Error('Invalid file mailbox');}
+  to=fileRecipients.join(', ')+'\r\nX-Sequoia-File-Transfer: 1';
+ }
+ const raw=utf('From: '+sender+'\r\nTo: '+to+'\r\nSubject: '+words.join('\r\n ')+'\r\nMIME-Version: 1.0\r\n'+content);if(raw.length>LIMIT)throw Error('Encoded MIME exceeds 256 KiB');return b64(raw);
 }

@@ -129,9 +129,22 @@ fn encrypt_public(v:&serde_json::Value)->Result<serde_json::Value> {
  // Selection is derived from current certified usages. Prefer hybrid keys
  // within either certificate version; a classical-only contact is explicitly
  // warned about by the UI before any software signing operation.
+ // Files exports can wrap the same session key for additional reviewed identities.
+ let mut certificates = vec![peer];
+ if let Some(extra) = v.get("additionalRecipients") {
+  let rows = extra.as_array().context("Expected recipient list")?;
+  ensure!(rows.len() < 16, "Recipient limit");
+  for row in rows {
+   let cert = public(field(row,"certificate")?)?;
+   ensure!(cert.fingerprint().to_hex()==field(row,"fingerprint")? &&
+    current_emails(&cert).iter().any(|e|Some(e.as_str())==row["email"].as_str()), "Additional recipient mismatch");
+   certificates.push(cert);
+  }
+ }
+ if sender_copy(v)? { certificates.push(own); }
  let mut recipients = Vec::new();
  let mut fingerprints=std::collections::BTreeSet::new();
- for cert in [Some(&peer), sender_copy(v)?.then_some(&own)].into_iter().flatten() {
+ for cert in &certificates {
   let all:Vec<_>=cert.keys().with_policy(&p,None).alive().revoked(false).for_transport_encryption().filter(|k|certificates::encryption_supported(k.key())).collect();
   let hybrid=|k: A| matches!(k,A::MLKEM768_X25519|A::MLKEM1024_X448);
   let has_hybrid=all.iter().any(|k|hybrid(k.key().pk_algo()));

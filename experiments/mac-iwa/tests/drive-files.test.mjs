@@ -50,3 +50,23 @@ test('Drive review is one-use, bound to current trust, and cannot send Gmail',as
  await prepare();trusted=false;await assert.rejects(reviews.exportPgp(material.review,account,true),/Trust removed/);
  trusted=true;await prepare();await assert.rejects(reviews.take(material.review,'Gmail',true,account),/destination changed/);
 });
+
+test('Files workspace lists a specific folder and copies original binary bytes with the reviewed name',async()=>{
+ const calls=[],original=Uint8Array.of(0,127,255);
+ const drive=createDriveFiles({fetcher:async(url,options)=>{
+  const target=new URL(url);calls.push(target);
+  if(target.pathname.startsWith('/upload/')){
+   const wire=Buffer.from(await options.body.arrayBuffer());
+   assert.ok(wire.includes(Buffer.from('"parents":["folder_1"]')));
+   assert.ok(wire.includes(Buffer.from('"name":"original.bin"')));
+   assert.ok(wire.includes(Buffer.from(original)));return Response.json({id:'new_id'});
+  }
+  if(target.searchParams.get('alt')==='media')return new Response(original);
+  return Response.json({files:[{id:'file1',name:'original.bin',mimeType:'application/octet-stream',size:'3'}]});
+ }});
+ drive.connect({scope:DRIVE_SCOPE,token:'synthetic',expiresIn:60});
+ const {entries}=await drive.browseFolder('folder_1','',new AbortController().signal);
+ assert.equal(entries[0].name,'original.bin');assert.match(calls[0].searchParams.get('q'),/'folder_1' in parents/);
+ const bytes=await drive.readFile(entries[0].id);assert.deepEqual(bytes,original);
+ assert.equal(await drive.writeFile('folder_1',entries[0].name,bytes,false),'new_id');
+});

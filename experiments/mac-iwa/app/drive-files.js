@@ -63,7 +63,7 @@ export function createDriveFiles({fetcher=fetch,clock=()=>Date.now(),gate=()=>{}
   return value;
  };
  async function uploadBackup(metadata,data,limit,signal){
-  if(!(data instanceof Uint8Array)||!data.length||data.length>limit)throw Error('Encrypted backup object exceeds its limit.');
+  if(!(data instanceof Uint8Array)||data.length>limit||(!data.length&&metadata.appProperties?.sequoiaTransfer!=='1'))throw Error('Encrypted backup object exceeds its limit.');
   if(data.length<=5*1024*1024){
    const boundary='sequoia_'+crypto.randomUUID();
    const body=new Blob(['--'+boundary+'\r\nContent-Type: application/json; charset=UTF-8\r\n\r\n'+JSON.stringify(metadata)+
@@ -87,6 +87,19 @@ export function createDriveFiles({fetcher=fetch,clock=()=>Date.now(),gate=()=>{}
   return meta;
  }
  return {connect,clear,assertConnected,
+  async browseFolder(parent,page,signal){
+   const query=new URLSearchParams({q:"trashed=false and '"+id(parent)+"' in parents",
+    fields:'nextPageToken,files(id,name,size,mimeType)',pageSize:'100',orderBy:'folder,name',pageToken:page||''});
+   const result=await request('/drive/v3/files?'+query,{signal});
+   return {entries:result.files.map(file=>({id:id(file.id),name:file.name,directory:file.mimeType===folderMime,
+    unavailable:file.mimeType.startsWith('application/vnd.google-apps.')&&file.mimeType!==folderMime,size:Number(file.size||0)})),next:result.nextPageToken};
+  },
+  readFile(file,signal){return request('/drive/v3/files/'+id(file)+'?alt=media',{json:false,limit:16*1024*1024,signal});},
+  writeFile(parent,name,data,encrypted,signal){
+   const metadata={name,parents:[id(parent)],mimeType:encrypted?'application/pgp-encrypted':octet,
+    appProperties:{sequoiaTransfer:'1',...(encrypted?{sequoiaOpenPgp:'1'}:{})}};
+   return uploadBackup(metadata,data,16*1024*1024,signal);
+  },
   async listFileBackups(page='',signal){
    if(typeof page!=='string'||page.length>4096)throw Error('Invalid Drive page token.');
    const q=new URLSearchParams({q:"trashed=false and appProperties has { key='"+indexTag+"' and value='1' }",fields:'files(id,modifiedTime),nextPageToken',pageSize:'100',pageToken:page,orderBy:'modifiedTime desc'});

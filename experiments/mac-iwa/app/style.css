@@ -25,3 +25,13 @@
 #workspace nav[aria-label="Workspace"] button{margin:0}
 #workspace nav button.active{background:#173e48;box-shadow:inset 0 -3px #9bcd35}
 #result:empty{display:none}
+
+#file-panes {display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:1rem}
+.file-pane {min-width:0;border:1px solid #80969b;border-radius:.65rem;padding:.85rem}
+.file-pane h3 {margin:0 0 .5rem}
+.file-pane .file-path {overflow-wrap:anywhere}
+.file-pane ul {list-style:none;padding:0;overflow:auto;max-height:22rem;min-height:7rem}
+.file-pane li button {width:100%;text-align:left;overflow-wrap:anywhere}
+.file-pane [aria-pressed=true] {outline:2px solid currentColor;outline-offset:-2px}
+.file-pane.drag-target {outline:3px solid #168891}
+@media(max-width:650px){#file-panes{grid-template-columns:1fr}}

@@ -13,6 +13,11 @@ export function initializeSsh({window,document}){
  // Each detached window owns a connection. Only the handshake is serialized,
  // since PIN and first-use prompts share the main window.
  const connections=new Set();
+ // Expose only established terminal SFTP channels to the Files workspace.
+ window.fileSftpSessions=()=>[...connections].filter(c=>c.session?.ready&&c.view).map(c=>({
+  id:c.id,label:c.label,transfer:(...args)=>{gate();if(!connections.has(c)||!c.session?.ready)throw Error('SSH session closed.');return c.session.transfer(...args);}
+ }));
+ const sessionsChanged=()=>window.dispatchEvent(new Event('iwa-sftp-sessions'));
  let importing,editingHost=false,savedHosts=[],hostDraft=null;
  const gate=()=>{if(!window.vaultIsUnlocked?.())throw Error('Unlock the credential vault first.');};
  const authorizationStatus=$('ssh-authorize-status'),authorizeButton=$('ssh-authorize');
@@ -20,7 +25,7 @@ export function initializeSsh({window,document}){
   authorizing=false;authorizeButton.disabled=false;authorizationStatus.textContent=message;
  }
  function closeConnection(connection){
-  connections.delete(connection);
+  connections.delete(connection);sessionsChanged();
   if(pending===connection)pending=null;
   connection.files?.cancel();
   connection.cancelCardAttention?.();
@@ -361,6 +366,7 @@ export function initializeSsh({window,document}){
    if(!identity)throw Error('Select an SSH identity.');
    if(useCard&&!identity.sshCardSerials?.includes(serial))throw Error('Choose a YubiKey provisioned for this SSH identity.');
    endpoint(host,port);sshUsername(username);
+   connection.id=crypto.randomUUID();connection.label=username+'@'+host+':'+port;
    if(!authorizeKey){
     // Open during the user's click. Waiting for the vault or network first
     // could lose browser activation and leave the popup blocked.
@@ -449,7 +455,7 @@ export function initializeSsh({window,document}){
       status.textContent=text;
       view.status(result==='ready'?'Connected to '+username+' @ '+host+'.':text,result,negotiated);
       if(result==='ready'&&dimensions)connection.session?.resize(...dimensions);
-      updateHostButtons();
+      updateHostButtons();sessionsChanged();
      }
     }});
    if(!authorizeKey)status.textContent='Connecting and verifying SSH host…';

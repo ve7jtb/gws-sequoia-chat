@@ -1143,9 +1143,20 @@ pub(crate) fn encrypt_signed(v: &Value) -> Result<Value> {
     // distinct encryption subkey. The encrypted packet body is written once.
     let session = Zeroizing::new(random::<32>()?);
     let mut cipher = wrap_recipient(&peer, &session)?;
+    let mut seen = std::collections::BTreeSet::from([fpr(&peer.recipient)]);
+    if let Some(extra) = v.get("additionalRecipients") {
+        let rows = extra.as_array().context("Expected recipient list")?;
+        ensure!(rows.len() < 16, "Recipient limit");
+        for row in rows {
+            let other = certificate(&dec(row, "certificate", 65536)?)?;
+            ensure!(hex(&fpr(&other.primary)) == txt(row, "fingerprint")?
+                && other.emails.iter().any(|e|Some(e.as_str())==row["email"].as_str()), "Additional recipient mismatch");
+            if seen.insert(fpr(&other.recipient)) { cipher.extend(wrap_recipient(&other, &session)?); }
+        }
+    }
     if super::sender_copy(v)? {
         let own = certificate(&dec(v, "senderCertificate", 65536)?)?;
-        if fpr(&peer.recipient) != fpr(&own.recipient) {
+        if seen.insert(fpr(&own.recipient)) {
             cipher.extend(wrap_recipient(&own, &session)?);
         }
     }

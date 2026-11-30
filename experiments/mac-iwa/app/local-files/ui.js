@@ -93,7 +93,7 @@ export function initializeLocalFiles({window,document,exportPgp,importPgp}){
      row.append(edit);
     }
     const download=document.createElement('button');
-    download.textContent='Download';
+    download.textContent='Download original';
     download.onclick=()=>run(async(store,signal)=>{
      const result=await store.open(file.id,signal);
      if(signal.aborted){result.plain.fill(0);return;}
@@ -102,7 +102,7 @@ export function initializeLocalFiles({window,document,exportPgp,importPgp}){
     row.append(download);
    if(exportPgp){
     const encrypted=document.createElement('button');
-    encrypted.textContent='Export signed and encrypted .pgp';
+    encrypted.textContent='Export file…';
     encrypted.onclick=()=>exportPgp(file);
     row.append(encrypted);
    }

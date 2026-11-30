@@ -16,6 +16,7 @@ let contacts=[],spaces=[],spaceNext='',pages=[''],page=0,next='',review=null,ope
 // Local encrypted email is staged only until the user selects its expected
 // trusted signer. It is never uploaded, cached, or treated as a provider ID.
 let localEncrypted=null;
+let filePanes;
 let localAttachments=[],localChoices=[],localPickerAbort=null,localPgpFile=null;
 const say=(text,error=false)=>{$('result').textContent=text;$('result').classList.toggle('error',error);};
 // UI locking is separate from the transport so one signing session can retain
@@ -273,7 +274,8 @@ function serviceLabels(){
  $('send').textContent='Send via '+name;
  // Reset shared reader controls on every service switch; Drive has no mail inbox.
  $('load').textContent=drive?'Browse encrypted Drive files':'Load messages';
- for(const id of ['local-mail','local-mail-label','newer','older'])$(id).hidden=drive;
+ for(const id of ['local-mail','local-mail-label'])$(id).hidden=$('transport').value!=='mail';
+ for(const id of ['newer','older'])$(id).hidden=drive;
  $('clear-reader').textContent=drive?'Clear file':'Clear message';
  $('save-encrypted').hidden=!mail||isDrive();
  $('compose-local-files').hidden=drive;
@@ -293,6 +295,7 @@ function serviceLabels(){
  $('decrypt').textContent='Decrypt '+name;
 }
 function tab(name){
+ if(name==='local-files'&&window.vaultIsUnlocked?.())window.dispatchEvent(new Event('iwa-files-open'));
  if(['ssh','local-files'].includes(name)&&!window.vaultIsUnlocked?.())return;
  if(name!=='inbox'){readerGeneration++;readerEvidence=null;clearPendingOpen();}
  const serviceView=['inbox','compose','drive-files'].includes(name);
@@ -301,10 +304,10 @@ function tab(name){
  $('service-nav').hidden=!serviceView;
  $('file-locations').hidden=name!=='local-files'&&!(serviceView&&isDrive());
  $('files-on-device').classList.toggle('active',name==='local-files');
- $('files-on-drive').classList.toggle('active',serviceView&&isDrive());
  $('settings-nav-items').hidden=!settings;
  $('settings-nav').classList.toggle('active',settings);
  document.querySelectorAll('[data-tab]').forEach(b=>b.classList.toggle('active',b.dataset.tab===name));
+ $('local-files-tab').classList.toggle('active',!$('file-locations').hidden);
  $('drive-files-tab').hidden=!isDrive();
  document.querySelectorAll('[data-service]').forEach(b=>b.classList.toggle('active',serviceView&&b.dataset.service===$('transport').value));
  serviceLabels();
@@ -324,7 +327,6 @@ function showWorkspaceHome(){
 }
 window.addEventListener('iwa-workspace-home',showWorkspaceHome);
 $('files-on-device').onclick=()=>$('local-files-tab').click();
-$('files-on-drive').onclick=()=>document.querySelector('[data-service="drive"]').click();
 $('settings-nav').onclick=()=>tab('account-settings');
 document.querySelectorAll('[data-service]').forEach(button=>button.onclick=()=>{
  if(busy)return;
@@ -427,6 +429,9 @@ async function bootstrap(){
  const {initializeSsh}=await import('./ssh/ui.js');await initializeSsh({window,document}).refresh();
  const {initializeLocalFiles}=await import('./local-files/ui.js');
  const localFilesUi=initializeLocalFiles({window,document,exportPgp:reviewLocalPgp,importPgp:reviewLocalPgpImport});
+ const {initializeFilePanes}=await import('./local-files/panes.js');
+ filePanes=initializeFilePanes({drive:driveTransport,own:()=>sendIdentities,contacts:()=>contacts,identityLabel,contactLabel,
+  encrypt:encryptPaneFile,verify:reviewLocalPgpImport,changed:localFilesUi.refresh});
  const {initializeFileBackup}=await import('./local-files/backup-ui.js');
  initializeFileBackup({window,document,transport:driveTransport,
   identities:()=>sendIdentities.filter(backupSigningIdentity).map(identity=>({id:identity.id,label:identityLabel(identity)})),
@@ -716,8 +721,7 @@ function closeLocalPicker(){
 function closeLocalPgp(){
  localPgpFile=null;$('local-pgp-dialog').close();
  $('local-pgp-filename').textContent='';
- $('local-pgp-status').textContent='';$('local-pgp-auth').hidden=true;
- $('local-pgp-signer').replaceChildren();$('local-pgp-recipient').replaceChildren();
+ $('local-pgp-status').textContent='';
 }
 function clearLocalFileSelection(){
  closeLocalPicker();closeLocalPgp();localAttachments=[];
@@ -774,14 +778,8 @@ function reviewLocalPgp(file){
  try{
   if(busy||localPgpFile)return;
   driveVaultGate();assertAccount();
-  if(!sendIdentities.length||!contacts.length)throw Error('Set up a signing identity and a trusted recipient before exporting.');
   localPgpFile=file;
   $('local-pgp-filename').textContent=file.name+' · '+file.size.toLocaleString()+' bytes';
-  options('local-pgp-signer',[{id:''},...sendIdentities],item=>item.id,item=>item.id?identityLabel(item):'Choose a signing identity');
-  options('local-pgp-recipient',[{id:''},...contacts],item=>item.id,item=>item.id?contactLabel(item):'Choose a trusted recipient');
-  $('local-pgp-signer').value='';
-  $('local-pgp-recipient').value='';
-  $('local-pgp-encrypt-to-self').checked=true;
   $('local-pgp-dialog').showModal();
  }catch(error){closeLocalPgp();say(error.message,true);}
 }
@@ -790,59 +788,14 @@ $('local-pgp-dialog').addEventListener('cancel',closeLocalPgp);
 async function exportLocalPgp(toDrive){
  if(busy||!localPgpFile)return;
  driveVaultGate();
- const file=localPgpFile,signerId=$('local-pgp-signer').value,recipientId=$('local-pgp-recipient').value,encryptToSelf=$('local-pgp-encrypt-to-self').checked;
- if(!signerId||!recipientId){$('local-pgp-status').textContent='Choose a signing identity and trusted recipient.';return;}
- const account=accountSnapshot;assertAccount(account);
- // Check Drive before signing. The Mac path has no dependency on Drive or OAuth.
- let drive;
+ const file=localPgpFile;
  if(toDrive){
-  try{drive=await driveTransport();drive.assertConnected();}
+  try{(await driveTransport()).assertConnected();}
   catch(error){if(file===localPgpFile)$('local-pgp-status').textContent=error.message;return;}
-  if(busy||file!==localPgpFile||signerId!==$('local-pgp-signer').value||recipientId!==$('local-pgp-recipient').value)return;
-  assertAccount(account);
  }
- closeLocalPgp();operationBusy(true);
- const controller=new AbortController(),{signal}=controller;signingAbort=controller;
- let prepared;
- try{
-  const {checkAttachments,readAttachments}=await import('./local-files/attachments.js');
-  checkAttachments([file]);
-  const signer=await identitySelection.get(signerId,account.email);
-  const recipient=await certificateStore.trustedContact(recipientId);
-  const guard=async()=>{signal.throwIfAborted();driveVaultGate();assertAccount(account);await identitySelection.assert(signer);signal.throwIfAborted();assertAccount(account);};
-  await guard();
-  const warnings=compatibilityWarnings(signer,recipient,encryptToSelf);
-  if(warnings.length&&!window.confirm(warnings.join('\n\n')+'\n\nContinue with this compatibility profile?'))return;
-  const subject='File: '+file.name;
-  const own=await identityRequest(signer)('chat-selected-signing-material',{identity:identitySelection.nativeBinding(signer)},{signal});
-  await guard();
-  const material=await composeReviews.prepare(own,recipient,{account:account.email,subject,service:'Local files',space:'Local files',identity:signer,compatibilityConfirmed:true,encryptToSelf});
-  prepared=material.review;
-  const attachments=await readAttachments([],[file],window.localFiles,signal);
-  const encrypted=await signBundle(material,{
-   sender:account.email,recipient:recipient.email,subject,body:'The requested file is attached.',attachments,
-  },signer,recipient,guard,signal);
-  await guard();
-  await composeReviews.complete(prepared,encrypted.cipher);
-  const output=await composeReviews.exportPgp(prepared,account.email,true);
-  signal.throwIfAborted();driveVaultGate();assertAccount(account);
-  if(drive){
-   const saved=await drive.upload(output.cipher,signal);
-   signal.throwIfAborted();
-   say('Signed and encrypted file uploaded to Google Drive: '+saved.name);
-  }else{
-   const {bytes64}=await import('./message-mime.js');
-   signal.throwIfAborted();driveVaultGate();assertAccount(account);
-   const url=URL.createObjectURL(new Blob([bytes64(output.cipher)],{type:'application/pgp-encrypted'}));
-   const link=document.createElement('a');
-   link.href=url;link.download=file.name+'.pgp';link.click();
-   setTimeout(()=>URL.revokeObjectURL(url),1000);
-   say('Signed and encrypted file exported locally.');
-  }
- }finally{
-  if(prepared)composeReviews.cancel(prepared);
-  signingAbort=null;operationBusy(false);
- }
+ if(file!==localPgpFile)return;
+ closeLocalPgp();
+ await filePanes.quickExport(file,toDrive);
 }
 event('local-pgp-export',()=>exportLocalPgp(false));
 event('local-pgp-drive',()=>exportLocalPgp(true));
@@ -1036,3 +989,41 @@ async function driveDownload(open){
  }finally{operationBusy(false);}
 }
 event('drive-open',()=>driveDownload(true));event('drive-save',()=>driveDownload(false));
+
+async function encryptPaneFile(name,plain,choice,signal){
+ if(busy)throw Error('Finish the current operation first.');
+ operationBusy(true);
+ try{
+  const account=accountSnapshot;
+  const signer=await identitySelection.get(choice.signer,account.email);
+  const {recipientBinding,recipientsFor}=await import('./local-files/transfer.js');
+  const own=(await identitySelection.list(account.email)).choices;
+  const peers=await Promise.all(choice.peers.map(id=>certificateStore.trustedContact(id)));
+  const plan=recipientsFor(signer,own,peers);
+  if(recipientBinding(plan.rows)!==choice.binding)throw Error('Recipient keys changed. Review the transfer again.');
+  const guard=async()=>{
+   signal.throwIfAborted();driveVaultGate();assertAccount(account);
+   await identitySelection.assert(signer);
+   for(const row of peers)await certificateStore.assertContact(row);
+   const current=recipientsFor(signer,(await identitySelection.list(account.email)).choices,peers);
+   if(recipientBinding(current.rows)!==choice.binding)throw Error('Recipient keys changed during signing.');
+   signal.throwIfAborted();assertAccount(account);
+  };
+  await guard();
+  const {checkAttachments}=await import('./local-files/attachments.js');
+  checkAttachments([{name,size:plain.length}]);
+  const {b64,bytes64}=await import('./message-mime.js');
+  const request=identityRequest(signer);
+  const issued=await request('chat-selected-signing-material',{identity:identitySelection.nativeBinding(signer)},{signal});
+  await identitySelection.validateMaterial(issued,signer,'signing');
+  const [first,...rest]=plan.rows,subject='File: '+name;
+  const material={...issued,subject,recipientEmail:first.email,recipientCertificate:first.certificate,
+   recipientFingerprint:first.fingerprint,encryptToSelf:false,additionalRecipients:rest.map(({email,fingerprint,certificate})=>({email,fingerprint,certificate})),
+   ...(signer.provider==='software'?{softwareProfile:signer.profile}:{hardwareProfile:signer.profile})};
+  const {signAndEncrypt}=await import('./signing-session.js');
+  const result=await signAndEncrypt(material,{sender:account.email,recipient:first.email,fileRecipients:[...new Set(plan.rows.map(r=>r.email))],subject,body:'The requested file is attached.',attachments:[{name,data:b64(plain)}]},
+   async digest=>{await guard();return request('chat-sign-digest',digest,{signal});},
+   {createWorker:()=>new Worker(signingWorkerURL(),{type:'module'}),signal});
+  await guard();return bytes64(result.cipher);
+ }finally{operationBusy(false);}
+}

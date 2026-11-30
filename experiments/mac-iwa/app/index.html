@@ -16,11 +16,11 @@
 </header>
 <select id="transport" aria-label="Active service" hidden><option value="mail">Gmail</option><option value="chat">Google Chat</option><option value="drive">Google Drive files</option></select>
 <nav aria-label="Workspace">
-<button data-service="mail">Mail</button><button data-service="chat">Chat</button><button data-service="drive">Drive</button>
+<button data-service="mail">Mail</button><button data-service="chat">Chat</button>
 <button data-tab="local-files" id="local-files-tab" hidden>Files</button><button data-tab="ssh" id="ssh-tab" hidden>SSH</button><button id="settings-nav">Settings</button>
 </nav>
 <p id="result" role="status"></p><div id="busy" hidden>◌ Working…</div>
-<nav id="file-locations" aria-label="File location" hidden><button id="files-on-device">On this device</button><button id="files-on-drive">On Google Drive</button></nav>
+<nav id="file-locations" aria-label="File location" hidden><button id="files-on-device">On this device</button><button id="files-on-drive" data-service="drive">On Google Drive</button></nav>
 <nav id="service-nav" aria-label="Service actions" hidden><button id="drive-files-tab" data-tab="drive-files">Drive files</button><button data-tab="inbox" id="inbox-tab">Inbox</button><button data-tab="compose">Compose</button></nav>
 <nav id="settings-nav-items" aria-label="Settings" hidden><button data-tab="account-settings">Account</button><button data-tab="contacts">Contacts</button><button data-tab="identities">Identities</button><button data-tab="vault">Vault</button><button data-tab="diagnostics">Hardware test</button><button data-tab="fido-tests">FIDO tests</button><button data-tab="google-browser">Google browser test</button></nav>
 
@@ -88,7 +88,19 @@
 </section>
 <section id="diagnostics" class="tab" hidden><p><a href="/oauth-probe.html">Standalone Google OAuth / CORS feasibility probe</a></p><h2>Experimental Sequoia WebAssembly verification</h2><p>Public signature verification only. No native cryptography fallback, account access, PIN or trust changes. MIME composition/reading and message verification run in the IWA using baseline WASM. OpenPGP signing packets are constructed in WASM; hardware signature components and key decapsulation stay native.</p><button id="wasm-baseline">Run WASM v4 / hybrid v6 verification tests</button><label for="wasm-vectors">Local public verification vectors (JSON, up to 2 MB)</label><input id="wasm-vectors" type="file" accept=".json,application/json"><button id="wasm-local">Run selected WASM test vectors</button><button id="wasm-benchmark">Benchmark baseline / wide arithmetic</button><a id="wasm-report" download="sequoia-wasm-benchmark.json" hidden>Save public benchmark report</a><pre id="wasm-results" role="status"></pre><h2>Local hardware identity test</h2><p>The IWA creates a fresh synthetic message, signs and encrypts it to the selected identity, then decrypts and verifies its text, HTML and attachment. Expect two PIV PIN dialogs; touch when requested. Public keys and PIN/touch policies for every slot mapped by the signed certificate bundle are compared before and after. No email is sent and no keys, certificates or policies are changed.</p><label for="test-identity">YubiKey identity to test</label><select id="test-identity"></select><div class="actions"><h2>Direct Web Smart Card (macOS PCSC)</h2><p>Read-only YubiKey PIV inspection directly through <code>navigator.smartCard</code> — no extension, native host, PKCS#11, or PIN.</p><div class="actions"><button id="smartcard-check">Check YubiKey (Level 3 slots)</button><button id="smartcard-slots">Read all 24 PIV slots</button></div><pre id="smartcard-results" role="status"></pre><button id="test">Run local hardware test…</button><button id="test-cancel" disabled>Cancel test</button><button id="test-export" disabled>Export public test report…</button></div><p id="test-progress" role="status"></p><pre id="test-details"></pre><p>Exported reports include the public certificate fingerprint, YubiKey serial and slot-policy snapshots. They contain no PINs or secrets. Independent tests against standalone Sequoia remain separate.</p></section>
 <section id="local-files" class="tab" hidden>
- <h2>Encrypted local files</h2>
+ <h2>Files</h2>
+ <p>Drag a file to the other pane, or select it and choose Copy. You can also drop a file from your computer.</p>
+ <div id="file-panes" aria-label="File transfers"></div>
+ <p id="file-transfer-status" role="status"></p>
+ <dialog id="file-copy-dialog"><form method="dialog">
+  <h3>Copy file</h3><p id="file-copy-summary"></p>
+  <label>Protection<select id="file-copy-mode"></select></label>
+  <label id="file-copy-sign-label">Sign with<select id="file-copy-sign"></select></label>
+  <fieldset id="file-copy-peer-label"><legend>Additional recipients</legend><div id="file-copy-peers"></div></fieldset>
+  <p id="file-copy-coverage"></p>
+  <button value="cancel" type="submit">Cancel</button><button id="file-copy-accept" value="copy" type="submit">Continue</button>
+ </form></dialog>
+ <details><summary>Manage encrypted vault files</summary>
  <p>Files are encrypted with a dedicated ML-KEM-1024 + X448 key in your vault. Use the separate Drive backup below to copy your encrypted files off this device.</p>
  <p>Open a Markdown file for inline formatting and a read-only Preview.</p>
  <p id="local-files-unlock-key" hidden></p>
@@ -114,20 +126,15 @@
  <p id="local-files-status" role="status"></p>
  <ul id="local-files-list"></ul>
  <dialog id="local-pgp-dialog" aria-labelledby="local-pgp-title">
-  <h3 id="local-pgp-title">Export signed and encrypted OpenPGP file</h3>
+  <h3 id="local-pgp-title">Export file</h3>
   <p id="local-pgp-filename"></p>
-  <label for="local-pgp-signer">Signing identity</label><select id="local-pgp-signer"></select>
-  <label for="local-pgp-recipient">Trusted recipient</label><select id="local-pgp-recipient"></select>
-  <label><input id="local-pgp-encrypt-to-self" type="checkbox" checked> Encrypt to myself as well</label>
-  <p>Export one file up to 128 KiB. The recipient can decrypt the OpenPGP bundle. Google Drive receives only ciphertext and uses a generic filename.</p>
   <p id="local-pgp-status" role="status"></p>
-  <a id="local-pgp-auth" target="_blank" rel="noopener noreferrer" hidden>Continue to Google sign-in</a>
-  <button id="local-pgp-export" type="button">Sign and download .pgp</button>
-  <button id="local-pgp-drive" type="button">Sign and upload to Google Drive</button>
-
+  <button id="local-pgp-export" type="button">Download to this computer…</button>
+  <button id="local-pgp-drive" type="button">Copy to My Drive…</button>
   <button id="local-pgp-cancel" type="button">Cancel</button>
  </dialog>
- <h3>Google Drive backup and restore</h3>
+ </details>
+ <details><summary>Google Drive backup and restore</summary>
  <p>Backups use a hybrid OpenPGP signature. By default, they include every enrolled FIDO PRF and hybrid PIV recovery method.</p>
  <div class="actions"><button id="local-backup-list" type="button">List backups</button><button id="local-backup-more" type="button" disabled>More backups</button></div>
  <a id="local-backup-auth" target="_blank" rel="noopener noreferrer" hidden>Continue to Google sign-in</a>
@@ -148,7 +155,7 @@
   <button id="local-backup-restore" type="button" disabled>Restore selected files</button>
  </div>
  <button id="local-backup-close" type="button">Close backup / cancel operation</button>
- <p id="local-backup-status" role="status"></p>
+ <p id="local-backup-status" role="status"></p></details>
 </section>
 <section id="ssh" class="tab" hidden><h2>SSH terminal</h2><p>Browser-native Direct Sockets with encrypted host trust. Software composite SSH authentication is experimental and requires a compatible server. YubiKey SSH uses Web Smart Card and verified slot 8c/8d mappings. Import and review the server’s known_hosts entry before connecting.</p><div class="ssh-address-book">
  <label for="ssh-saved-hosts">Saved SSH hosts</label>

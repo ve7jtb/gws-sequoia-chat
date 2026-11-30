@@ -127,3 +127,29 @@ test('sender copies decrypt for the sender and peer in v6, v4 and LibrePGP v5',a
  assert.equal(match(self,[v6]).matches.length,1);
  assert.ok(open(self,v6).raw);
 });
+
+test('two personal keys and two contacts independently open and verify the same exported file',async()=>{
+ await wasm.default({module_or_path:await readFile(new URL('../app/wasm/sequoia_iwa_verify_bg.wasm',import.meta.url))});
+ const call=(fn,input)=>JSON.parse(fn(JSON.stringify(input)));
+ const password='Temporary file export fixture',sender='owner@example.invalid';
+ const emails=[sender,sender,'first@example.invalid','second@example.invalid'];
+ for(const profile of ['level3','level3-v5-hybrid']){
+  const keys=emails.map(email=>call(wasm.software_generate,{profile,email,name:'Files fixture',password}));
+  const [own,...rest]=keys;
+  const material={review:'c'.repeat(48),subject:'File transfer',senderEmail:sender,senderCertificate:own.public.certificate,
+   signingFingerprint:own.public.signingFingerprint,recipientEmail:sender,recipientCertificate:own.public.certificate,
+   recipientFingerprint:own.public.fingerprint,softwareProfile:profile,encryptToSelf:false,
+   additionalRecipients:rest.map((key,i)=>({email:emails[i+1],fingerprint:key.public.fingerprint,certificate:key.public.certificate}))};
+  const data=b64(Uint8Array.of(0,128,255));
+  const {cipher}=await signAndEncrypt(material,{sender,recipient:sender,subject:material.subject,body:'Review file',
+   fileRecipients:[...new Set(emails)],attachments:[{name:'sample.bin',data}]},
+   ({review,...request})=>call(wasm.software_sign,{encryptedSecret:own.encryptedSecret,password,request}),{createWorker});
+  for(const [i,key] of keys.entries()){
+   const request=call(wasm.prepare_decryption,{requestId:'D'.repeat(64),cipher,recipientCertificate:key.public.certificate,recipientKey:key.public.recipientKey,purpose:'message'});
+   const packet=call(wasm.finalize_decryption,call(wasm.software_decapsulate,{encryptedSecret:key.encryptedSecret,password,request}));
+   const result=await readMessage({...packet,expectedEmail:sender,expectedFingerprint:own.public.fingerprint,recipient:emails[i]},
+    {certificates:[own.public.certificate],bindings:[{email:sender,fingerprint:own.public.fingerprint}],saved:[]},input=>call(wasm.verify_detached,input));
+   assert.equal(result.verified,true);assert.equal(result.attachments[0].data,data);
+  }
+ }
+});

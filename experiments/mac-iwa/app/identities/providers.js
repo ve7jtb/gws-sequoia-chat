@@ -39,8 +39,12 @@ export function createProviderSelection({hardware,software,match}){
     const selected=choices.find(c=>c.id===found.id);
     if(!selected||matched.some(c=>c.id===found.id)||selected.fingerprint!==found.fingerprint||
        selected.certificateHash!==found.certificateHash||selected.recipientKey!==found.recipientKey||
-       found.recipientKey!==result.recipientKey)fail('Invalid recipient identity match.');
+       (result.recipientKey!=null&&found.recipientKey!==result.recipientKey))fail('Invalid recipient identity match.');
     await assert(selected);matched.push(selected);
+   }
+   if(matched.length){
+    const keys=new Set(matched.map(choice=>choice.recipientKey));
+    if(result.recipientKey!==(keys.size===1?matched[0].recipientKey:null))fail('Invalid recipient identity summary.');
    }
    if(!matched.length)fail('No unlocked software identity or saved YubiKey identity matches this message.');
    // Identical public keys in two custody providers require a user choice. Do

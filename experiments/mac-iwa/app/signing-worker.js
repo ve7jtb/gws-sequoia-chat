@@ -31,7 +31,7 @@ self.onmessage = async ({data}) => {
        // Reserve room for both clear and signed packet streams before prompting.
        const bytes=Math.floor(payload.length/4)*3;
        const envelopeBound=payload.length+Math.ceil((bytes+8192)/3)*4+
-         material.senderCertificate.length+material.recipientCertificate.length+4096;
+         material.senderCertificate.length+material.recipientCertificate.length+JSON.stringify(material.additionalRecipients||[]).length+4096;
        if(envelopeBound>800000)throw Error('Signed encryption envelope limit');
       }
       await init();
@@ -84,7 +84,7 @@ self.onmessage = async ({data}) => {
         senderCertificate: signed.senderCertificate, signed: signed.signed, payload: signed.payload,
         recipientCertificate: material.recipientCertificate,
         recipientFingerprint: material.recipientFingerprint, recipientEmail: material.recipientEmail,
-        encryptToSelf: material.encryptToSelf
+        additionalRecipients: material.additionalRecipients, encryptToSelf: material.encryptToSelf
       })));
       stage = 'done'; material = componentRequest = undefined;
       self.postMessage({type: 'complete', requestId, cipher: encrypted.cipher});
